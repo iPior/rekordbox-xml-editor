@@ -1,24 +1,18 @@
 {
-  "name": "rekordbox-xml-editor-monorepo",
-  "private": true,
+  "name": "rekordbox-manager",
   "version": "0.1.0",
-  "packageManager": "bun@1.2.21",
-  "type": "module",
-  "workspaces": [
-    "apps/*",
-    "packages/*"
-  ],
+  "private": true,
+  "packageManager": "bun@1.2.19",
+  "description": "Browse and edit a rekordbox 6/7 library, with every edit tried on a copy first",
+  "main": "src/main.js",
   "scripts": {
-    "dev:electron": "bun run --cwd apps/electron dev",
-    "dev:tauri": "bun run --cwd apps/tauri tauri dev",
-    "build:electron": "bun run --cwd apps/electron build",
-    "build:tauri": "bun run --cwd apps/tauri tauri build",
-    "typecheck": "bun run typecheck:packages && bun run typecheck:apps",
-    "typecheck:packages": "bun run --cwd packages/types typecheck && bun run --cwd packages/core typecheck && bun run --cwd packages/ui typecheck",
-    "typecheck:apps": "bun run --cwd apps/electron typecheck && bun run --cwd apps/tauri typecheck",
-    "lint": "bun run typecheck"
+    "start": "electron .",
+    "test": "bun test/run.js"
+  },
+  "dependencies": {
+    "better-sqlite3-multiple-ciphers": "13.2.0"
   },
   "devDependencies": {
-    "typescript": "^5.6.2"
+    "electron": "45.8.3"
   }
 }

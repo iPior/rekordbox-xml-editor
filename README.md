@@ -1,77 +1,27 @@
-# Rekordbox XML Editor Monorepo
+# Rekordbox Manager
 
-Bun workspace monorepo for comparing two desktop shells for the same product:
+Browse and edit a rekordbox 6/7 library.
 
-- Electron + React + TypeScript
-- Tauri + Rust + React + TypeScript
+    bun install
+    bun start
+    bun run test   (not "bun test": the tests need Electron)
 
-Both apps share UI, types, and domain logic to keep the comparison fair.
+## How edits are saved
 
-## Workspace layout
+1. The app copies the library and every edit goes to that copy. Edits are kept as a list of pending changes.
+2. **Apply to library** repeats the changes on a new copy of the current library and checks the result.
+3. If that works, it backs up `master.db` and `masterPlaylists6.xml`, then makes the changes in the real library.
+4. It compares the saved result with the test run. If they differ, it puts the backup back.
 
-- `apps/electron` - Electron shell, secure preload bridge, IPC file operations
-- `apps/tauri` - Tauri shell, Rust commands for open/save/backup/validation
-- `packages/types` - shared DTOs and data model types
-- `packages/core` - shared domain logic, filtering, bulk edit, TS XML helpers
-- `packages/ui` - shared React UI and app-level stateful workflow
-- `fixtures/sample-library.xml` - example Rekordbox-style XML test fixture
+Rekordbox must be closed for applying and restoring. Pending changes, working copies and backups are in
+`Rekordbox Manager` in your user folder, separately for each library. Backups are never deleted automatically.
 
-## Shared MVP scope
+## Limits
 
-1. Open XML
-2. Parse into normalized internal `Library` model
-3. Render playlists and tracks
-4. Edit track metadata
-5. Bulk edit selected tracks
-6. Save safely with validation + backup before overwrite
-
-## Setup
-
-1. Install Bun 1.2+, Rust stable, and platform prerequisites:
-   - Electron prerequisites for your OS
-   - Tauri prerequisites for your OS: <https://tauri.app/start/prerequisites/>
-2. Install dependencies:
-
-   ```bash
-   bun install
-   ```
-
-## Run apps
-
-- Electron dev:
-
-  ```bash
-  bun run dev:electron
-  ```
-
-- Tauri dev:
-
-  ```bash
-  bun run dev:tauri
-  ```
-
-## Build apps
-
-- Electron build:
-
-  ```bash
-  bun run build:electron
-  ```
-
-- Tauri build:
-
-  ```bash
-  bun run build:tauri
-  ```
-
-## Workspace scripts
-
-- `bun run typecheck` - typecheck all packages and apps
-- `bun run lint` - alias to typecheck for MVP scaffold
-
-## Security notes
-
-- Electron renderer has no direct filesystem access.
-- Electron uses `contextIsolation: true`, `nodeIntegration: false`, and IPC handlers.
-- Tauri keeps file access in Rust commands.
-- Both save flows validate output and create backups before overwrite.
+- rekordbox has no official way to edit its database. A rekordbox update could change the format.
+  Edits have been checked in 7.2.4 and 7.3.0, using copies of two libraries.
+- rekordbox 7.3 encrypts the names of Spotify tracks, so they are listed as "Spotify track".
+- Only the rekordbox library is changed, not the tags inside the music files. "Reload Tag" in rekordbox
+  replaces genre and comment with what is in the file.
+- Items managed by Cloud Library Sync can't be edited.
+- Cue points and beat grids can't be edited.

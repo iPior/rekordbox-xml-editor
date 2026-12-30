@@ -1,10 +1,5 @@
 node_modules/
-dist/
-target/
-apps/*/dist/
-apps/*/dist-electron/
-apps/electron/out/
-apps/tauri/src-tauri/target/
-apps/tauri/src-tauri/gen/
 *.log
-fixtures/
+
+# Personal rekordbox library exports
+fixtures/*
