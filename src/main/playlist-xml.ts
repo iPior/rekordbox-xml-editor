@@ -2,13 +2,17 @@
 // This brings that file in line with the database for a given set of playlists,
 // and leaves every other line exactly as rekordbox wrote it.
 
-const hex = (id) => (id === 'root' ? '0' : BigInt(id).toString(16).toUpperCase());
+import type { Database } from './db.ts';
 
-/** @param {Map<string, { ts: string, timeOnly: boolean }>} playlists */
-function syncPlaylistXml(xml, db, playlists) {
+/** Changed playlists: when, and whether only that time needs to be written. */
+export type PlaylistChanges = Map<string, { ts: string; timeOnly: boolean }>;
+
+const hex = (id: string) => (id === 'root' ? '0' : BigInt(id).toString(16).toUpperCase());
+
+export function syncPlaylistXml(xml: string, db: Database, playlists: PlaylistChanges): string {
   if (!/<PLAYLISTS\b/.test(xml)) throw new Error('masterPlaylists6.xml has no PLAYLISTS section');
   const eol = xml.includes('\r\n') ? '\r\n' : '\n';
-  const row = db.prepare(`
+  const row = db.prepare<[string], { parentId: string; attribute: number }>(`
     select ParentID parentId, Attribute attribute
     from djmdPlaylist where ID = ? and rb_local_deleted = 0`);
 
@@ -28,7 +32,7 @@ function syncPlaylistXml(xml, db, playlists) {
     if (existing) {
       let line = existing[0];
       for (const [k, v] of Object.entries(attrs)) {
-        line = line.replace(new RegExp(`(\\s${k}=")[^"]*"`), (_, head) => `${head}${v}"`);
+        line = line.replace(new RegExp(`(\\s${k}=")[^"]*"`), (_, head: string) => `${head}${v}"`);
       }
       xml = xml.replace(existing[0], () => line);
     } else if (!timeOnly) {
@@ -43,5 +47,3 @@ function syncPlaylistXml(xml, db, playlists) {
   }
   return xml;
 }
-
-module.exports = { syncPlaylistXml };

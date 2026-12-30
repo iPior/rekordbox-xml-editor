@@ -1,8 +1,11 @@
-const Database = require('better-sqlite3-multiple-ciphers');
-const KEY = require('./key');
+import SqliteDatabase from 'better-sqlite3-multiple-ciphers';
+import type { Color, Entry, Library, MyTag, Playlist, Track, TrackTag } from '../shared/library.ts';
+import { KEY } from './key.ts';
 
-function openDb(file, { readonly = false } = {}) {
-  const db = new Database(file, { fileMustExist: true, readonly, timeout: 2000 });
+export type Database = SqliteDatabase.Database;
+
+export function openDb(file: string, { readonly = false } = {}): Database {
+  const db = new SqliteDatabase(file, { fileMustExist: true, readonly, timeout: 2000 });
   try {
     db.pragma(`cipher='sqlcipher'`);
     db.pragma('legacy=4');
@@ -16,11 +19,11 @@ function openDb(file, { readonly = false } = {}) {
 }
 
 // rekordbox 7.3 stores the names of Spotify tracks encrypted. Those are left out rather than shown scrambled.
-const readable = (column) => `case when ${column} like '$A7:%' then null else ${column} end`;
+const readable = (column: string) => `case when ${column} like '$A7:%' then null else ${column} end`;
 
 /** Everything the window needs, read in one go. */
-function readLibrary(db) {
-  const tracks = db.prepare(`
+export function readLibrary(db: Database): Library {
+  const tracks = db.prepare<[], Track>(`
     select c.ID id, ${readable('c.Title')} title, ${readable('a.Name')} artist, ${readable('al.Name')} album, g.Name genre, k.ScaleName key,
            c.BPM / 100.0 bpm, c.Length length, c.Rating rating, c.ColorID color, c.Commnt comment,
            c.StockDate added, c.DJPlayCount plays,
@@ -31,22 +34,20 @@ function readLibrary(db) {
     left join djmdGenre g on g.ID = c.GenreID
     left join djmdKey k on k.ID = c.KeyID
     where c.rb_local_deleted = 0`).all();
-  const playlists = db.prepare(`
+  const playlists = db.prepare<[], Playlist>(`
     select ID id, Name name, ParentID parentId, Attribute attribute, Seq seq
     from djmdPlaylist where rb_local_deleted = 0 order by Seq, Name`).all();
-  const entries = db.prepare(`
+  const entries = db.prepare<[], Entry>(`
     select ID id, PlaylistID playlistId, ContentID contentId, TrackNo trackNo
     from djmdSongPlaylist where rb_local_deleted = 0 order by PlaylistID, TrackNo`).all();
-  const genres = db.prepare(`
+  const genres = db.prepare<[], string>(`
     select Name from djmdGenre where rb_local_deleted = 0 and Name <> '' order by Name collate nocase`).pluck().all();
-  const colors = db.prepare(`
+  const colors = db.prepare<[], Color>(`
     select ID id, Commnt name from djmdColor where rb_local_deleted = 0 order by SortKey`).all();
-  const myTags = db.prepare(`
+  const myTags = db.prepare<[], MyTag>(`
     select ID id, Name name, ParentID parentId, Attribute attribute
     from djmdMyTag where rb_local_deleted = 0 order by Seq`).all();
-  const trackTags = db.prepare(`
+  const trackTags = db.prepare<[], TrackTag>(`
     select ContentID contentId, MyTagID tagId from djmdSongMyTag where rb_local_deleted = 0`).all();
   return { tracks, playlists, entries, genres, colors, myTags, trackTags };
 }
-
-module.exports = { openDb, readLibrary };

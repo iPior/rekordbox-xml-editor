@@ -10,6 +10,7 @@ const devConnection: Plugin = {
 
 export default defineConfig({
   main: {},
-  preload: {},
+  // The window is sandboxed, and there Electron only accepts CommonJS.
+  preload: { build: { rolldownOptions: { output: { format: 'cjs', entryFileNames: '[name].cjs' } } } },
   renderer: { plugins: [devConnection] },
 });

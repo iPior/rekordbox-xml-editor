@@ -32,7 +32,7 @@ The app works at the end of every stage. The work happens on a branch, so `main`
 
 0. **Before starting (done).** Commit Missing files to `main`, so there is a fixed version to compare against.
 1. **Tooling (done).** electron-vite, strict TypeScript, `bun run typecheck`. Existing code runs unchanged.
-2. **Saving code and messages.** Port `src/lib` and its tests, with one typed definition of every edit and every
+2. **Saving code and messages (done).** Port `src/lib` and its tests, with one typed definition of every edit and every
    action the window can ask for, so a wrong field name fails the type check. Done when all tests pass and the
    old and new code, given the same list of edits on copies of the same library, produce identical databases and
    playlist files.

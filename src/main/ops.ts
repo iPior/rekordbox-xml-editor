@@ -1,31 +1,79 @@
 // Every edit is a small, self-contained operation. buildOp() turns a request from the window into
 // one, choosing any new IDs up front, so replaying it on another copy gives an identical result.
 
-const fs = require('node:fs');
-const { randomUUID, randomInt } = require('node:crypto');
-const { findMissing } = require('./missing');
+import { randomInt, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import type { EditInputs, EditType } from '../shared/messages.ts';
+import type { Database } from './db.ts';
+import { fail } from './errors.ts';
+import { findMissing } from './missing.ts';
+import type { PlaylistChanges } from './playlist-xml.ts';
+
+/* ---- what is stored for each pending change; saved to disk, so keep old ones readable ---- */
+
+interface NewIds { id: string; uuid: string }
+interface NewLink extends NewIds { contentId: string }
+
+interface OpArgs {
+  createPlaylist: NewIds & { name: string; parentId: string; folder: boolean };
+  renamePlaylist: { id: string; name: string };
+  movePlaylist: { id: string; parentId: string; beforeId: string | null };
+  deletePlaylist: { id: string };
+  addTracks: { playlistId: string; rows: NewLink[] };
+  removeTracks: { playlistId: string; entryIds: string[] };
+  reorderTracks: { playlistId: string; entryIds: string[]; beforeId: string | null };
+  setTrackField: { contentIds: string[] } & (
+    | { field: 'rating'; value: number }
+    | { field: 'color' | 'comment'; value: string }
+    | { field: 'genre'; value: string; genre: NewIds });
+  createTag: NewIds & { name: string; categoryId: string };
+  addTag: { tagId: string; rows: NewLink[] };
+  removeTag: { tagId: string; contentIds: string[] };
+  reconnectTracks: {
+    moves: { id: string; from: string; to: string; file: string }[];
+    swaps: { from: string; to: string }[];
+  };
+}
+
+export interface Op<T extends EditType = EditType> {
+  type: T;
+  args: OpArgs[T];
+  label: string;
+  ts: string;
+}
+
+/* ---- the parts of rekordbox's tables that are read here ---- */
+
+interface Synced { usn: number | null }
+interface Rows {
+  djmdContent: Synced & { ID: string; Title: string | null; FolderPath: string | null };
+  djmdPlaylist: Synced & { ID: string; Name: string; Attribute: number; ParentID: string };
+  djmdMyTag: Synced & { ID: string; Name: string; Attribute: number };
+  djmdColor: Synced & { ID: string; Commnt: string };
+}
+type Song = Synced & { ID: string; TrackNo: number };
+type Sibling = { ID: string; Seq: number | null; usn?: number | null };
 
 const PROTECTED_PLAYLISTS = new Set(['100000', '200000']); // created and managed by rekordbox
 const PLAYLIST = 0;
 const FOLDER = 1;
 
 const timestamp = () => new Date().toISOString().replace('T', ' ').replace('Z', ' +00:00');
-const fail = (msg) => { throw new Error(msg); };
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-function cleanName(name) {
+function cleanName(name: string): string {
   const s = String(name ?? '').trim();
   if (!s) fail('A name is required.');
   if (s.length > 255) fail('That name is too long.');
   return s;
 }
 
-function idList(ids) {
+function idList(ids: string[]): string[] {
   if (!Array.isArray(ids) || !ids.length) fail('Nothing is selected.');
   return [...new Set(ids.map(String))];
 }
 
-function newId(db, table) {
+function newId(db: Database, table: string): string {
   for (;;) {
     const id = String(randomInt(1_000_000, 2 ** 28));
     if (!db.prepare(`select 1 from ${table} where ID = ?`).get(id)) return id;
@@ -34,65 +82,72 @@ function newId(db, table) {
 
 /* ---- lookups that also enforce what may be edited ---- */
 
-function row(db, table, id, what) {
-  const r = db.prepare(`select * from ${table} where ID = ? and rb_local_deleted = 0`).get(String(id));
+function row<T extends keyof Rows>(db: Database, table: T, id: string, what: string): Rows[T] {
+  const r = db.prepare<[string], Rows[T]>(`select * from ${table} where ID = ? and rb_local_deleted = 0`).get(String(id));
   return r ?? fail(`${what} no longer exists.`);
 }
 
 // Rows with a "usn" have been through Cloud Library Sync, which has its own rules for changes.
-function local(r, what) {
+function local<R extends { usn?: number | null }>(r: R, what: string): R {
   if (r.usn != null) fail(`${what} is managed by Cloud Library Sync, so it can't be edited here.`);
   return r;
 }
 
-const getTrack = (db, id) => local(row(db, 'djmdContent', id, 'A selected track'), 'A selected track');
+const getTrack = (db: Database, id: string) => local(row(db, 'djmdContent', id, 'A selected track'), 'A selected track');
 
-function getPlaylist(db, id) {
+function getPlaylist(db: Database, id: string) {
   const p = row(db, 'djmdPlaylist', id, 'That playlist');
   if (PROTECTED_PLAYLISTS.has(p.ID)) fail(`"${p.Name}" is managed by rekordbox, so it can't be edited here.`);
   return local(p, `"${p.Name}"`);
 }
 
-function getTrackPlaylist(db, id) {
+function getTrackPlaylist(db: Database, id: string) {
   const p = getPlaylist(db, id);
   if (p.Attribute !== PLAYLIST) fail(`"${p.Name}" is not a regular playlist.`);
   return p;
 }
 
-function checkParent(db, id) {
+function checkParent(db: Database, id: string) {
   if (id !== 'root' && getPlaylist(db, id).Attribute !== FOLDER) fail('Playlists can only go inside folders.');
 }
 
-const siblings = (db, parentId) => db.prepare(`
+const siblings = (db: Database, parentId: string) => db.prepare<[string], Sibling>(`
   select ID, Seq, usn from djmdPlaylist where ParentID = ? and rb_local_deleted = 0 order by Seq, Name`).all(parentId);
 
-const songs = (db, playlistId) => db.prepare(`
+const songs = (db: Database, playlistId: string) => db.prepare<[string], Song>(`
   select ID, TrackNo, usn from djmdSongPlaylist
   where PlaylistID = ? and rb_local_deleted = 0 order by TrackNo`).all(playlistId);
 
-/* ---- the edits themselves; c = { db, usn, ts, playlists } ---- */
+/* ---- the edits themselves ---- */
+
+interface Context {
+  db: Database;
+  usn: number;
+  ts: string;
+  playlists: PlaylistChanges;
+}
 
 // Notes which playlists masterPlaylists6.xml must catch up on. `timeOnly` is for changes that
 // rekordbox records there as a new timestamp and nothing else.
-function touch(c, id, timeOnly = false) {
+function touch(c: Context, id: string, timeOnly = false) {
   if (id === 'root') return;
   c.playlists.set(id, { ts: c.ts, timeOnly: timeOnly && (c.playlists.get(id)?.timeOnly ?? true) });
 }
 
-function insert(c, table, values) {
-  const all = { ...values, rb_local_usn: c.usn, created_at: c.ts, updated_at: c.ts };
+function insert(c: Context, table: string, values: Record<string, string | number | null>) {
+  const all: Record<string, string | number | null> = { ...values, rb_local_usn: c.usn, created_at: c.ts, updated_at: c.ts };
   const keys = Object.keys(all);
   c.db.prepare(`insert into ${table} (${keys.join(', ')}) values (${keys.map((k) => '@' + k).join(', ')})`).run(all);
 }
 
-function renumberSongs(c, ordered) {
+function renumberSongs(c: Context, ordered: Song[]) {
   const set = c.db.prepare('update djmdSongPlaylist set TrackNo = ?, rb_local_usn = ?, updated_at = ? where ID = ?');
   ordered.forEach((s, i) => {
     if (s.TrackNo !== i + 1) set.run(i + 1, c.usn, c.ts, local(s, 'A playlist entry').ID);
   });
 }
 
-function placePlaylist(c, id, parentId, beforeId) {
+function placePlaylist(c: Context, id: string, parentId: string, beforeId: string | null) {
   const order = siblings(c.db, parentId).filter((s) => s.ID !== id);
   const at = beforeId == null ? order.length : order.findIndex((s) => s.ID === beforeId);
   if (at < 0) fail('The playlist it was placed next to no longer exists.');
@@ -105,7 +160,7 @@ function placePlaylist(c, id, parentId, beforeId) {
   });
 }
 
-const handlers = {
+const handlers: { [T in EditType]: (c: Context, args: OpArgs[T]) => void } = {
   createPlaylist(c, { id, uuid, name, parentId, folder }) {
     checkParent(c.db, parentId);
     insert(c, 'djmdPlaylist', {
@@ -136,7 +191,7 @@ const handlers = {
   },
 
   deletePlaylist(c, { id }) {
-    const remove = (pid) => {
+    const remove = (pid: string) => {
       getPlaylist(c.db, pid);
       for (const child of siblings(c.db, pid)) remove(child.ID);
       songs(c.db, pid).forEach((s) => local(s, 'A playlist entry'));
@@ -185,23 +240,23 @@ const handlers = {
     touch(c, playlistId, true);
   },
 
-  setTrackField(c, { contentIds, field, value, genre }) {
-    const column = { rating: 'Rating', color: 'ColorID', comment: 'Commnt', genre: 'GenreID' }[field];
-    let v = value;
-    if (field === 'genre' && value) {
-      const find = c.db.prepare('select ID from djmdGenre where Name = ? and rb_local_deleted = 0').pluck();
-      if (!find.get(value)) insert(c, 'djmdGenre', { ID: genre.id, Name: value, UUID: genre.uuid });
-      v = find.get(value);
-    } else if (field === 'genre') v = null;
+  setTrackField(c, args) {
+    const column = { rating: 'Rating', color: 'ColorID', comment: 'Commnt', genre: 'GenreID' }[args.field];
+    let v: string | number | null = args.value;
+    if (args.field === 'genre' && args.value) {
+      const find = c.db.prepare<[string], string>('select ID from djmdGenre where Name = ? and rb_local_deleted = 0').pluck();
+      if (!find.get(args.value)) insert(c, 'djmdGenre', { ID: args.genre.id, Name: args.value, UUID: args.genre.uuid });
+      v = find.get(args.value) ?? fail('The genre could not be saved.');
+    } else if (args.field === 'genre') v = null;
     const set = c.db.prepare(`
       update djmdContent set ${column} = ?, rb_local_usn = ?, updated_at = ?
       where ID = ? and ${column} is not ?`);
-    for (const id of contentIds) set.run(v, c.usn, c.ts, getTrack(c.db, id).ID, v);
+    for (const id of args.contentIds) set.run(v, c.usn, c.ts, getTrack(c.db, id).ID, v);
   },
 
   createTag(c, { id, uuid, name, categoryId }) {
     if (row(c.db, 'djmdMyTag', categoryId, 'That tag category').Attribute !== 1) fail('Tags must go inside a category.');
-    const seq = c.db.prepare('select coalesce(max(Seq), 0) + 1 from djmdMyTag where ParentID = ?').pluck().get(categoryId);
+    const seq = c.db.prepare<[string], number>('select coalesce(max(Seq), 0) + 1 from djmdMyTag where ParentID = ?').pluck().get(categoryId) ?? 1;
     insert(c, 'djmdMyTag', { ID: id, Seq: seq, Name: name, Attribute: 0, ParentID: categoryId, UUID: uuid });
   },
 
@@ -217,7 +272,7 @@ const handlers = {
 
   removeTag(c, { tagId, contentIds }) {
     row(c.db, 'djmdMyTag', tagId, 'That tag');
-    const get = c.db.prepare('select ID, usn from djmdSongMyTag where MyTagID = ? and ContentID = ? and rb_local_deleted = 0');
+    const get = c.db.prepare<[string, string], Synced & { ID: string }>('select ID, usn from djmdSongMyTag where MyTagID = ? and ContentID = ? and rb_local_deleted = 0');
     const del = c.db.prepare('delete from djmdSongMyTag where ID = ?');
     for (const cid of contentIds) for (const s of get.all(tagId, cid)) del.run(local(s, 'A tag').ID);
   },
@@ -235,7 +290,7 @@ const handlers = {
       if (!fs.existsSync(m.file)) fail(`The file for "${t.Title}" is no longer at ${m.file}.`);
       move.run(m.to, c.usn, c.ts, t.ID);
     }
-    const inPlaylists = c.db.prepare(`
+    const inPlaylists = c.db.prepare<[string], Synced & { ID: string; PlaylistID: string }>(`
       select s.ID, s.PlaylistID, s.usn from djmdSongPlaylist s join djmdPlaylist p on p.ID = s.PlaylistID
       where s.ContentID = ? and s.rb_local_deleted = 0 and p.rb_local_deleted = 0 and p.Attribute = ${PLAYLIST}`);
     const has = c.db.prepare('select 1 from djmdSongPlaylist where PlaylistID = ? and ContentID = ? and rb_local_deleted = 0');
@@ -258,18 +313,18 @@ const handlers = {
 };
 
 /** Runs one operation inside the caller's transaction. Adds changed playlists to the `playlists` map. */
-function runOp(db, op, playlists) {
-  const usn = db.prepare(`
+export function runOp<T extends EditType>(db: Database, op: Op<T>, playlists: PlaylistChanges) {
+  const usn = db.prepare<[], number>(`
     update agentRegistry set int_1 = int_1 + 1 where registry_id = 'localUpdateCount' returning int_1`).pluck().get();
-  if (!Number.isInteger(usn)) fail("rekordbox's change counter was not found, so nothing was saved.");
+  if (usn == null || !Number.isInteger(usn)) fail("rekordbox's change counter was not found, so nothing was saved.");
   handlers[op.type]({ db, usn, ts: op.ts, playlists }, op.args);
 }
 
 /* ---- requests from the window -> operations ---- */
 
-const withIds = (ids) => ids.map((contentId) => ({ id: randomUUID(), uuid: randomUUID(), contentId }));
+const withIds = (ids: string[]): NewLink[] => ids.map((contentId) => ({ id: randomUUID(), uuid: randomUUID(), contentId }));
 
-const builders = {
+const builders: { [T in EditType]: (db: Database, input: EditInputs[T]) => [args: OpArgs[T], label: string] } = {
   createPlaylist(db, { name, parentId = 'root', folder = false }) {
     const n = cleanName(name);
     return [{ id: newId(db, 'djmdPlaylist'), uuid: randomUUID(), name: n, parentId: String(parentId), folder: !!folder },
@@ -307,26 +362,29 @@ const builders = {
     return [{ playlistId: String(playlistId), entryIds: ids, beforeId: beforeId && String(beforeId) },
       `Reorder ${plural(ids.length, 'track')} in "${getTrackPlaylist(db, playlistId).Name}"`];
   },
-  setTrackField(db, { contentIds, field, value }) {
-    const ids = idList(contentIds);
-    const args = { contentIds: ids, field };
-    let shown;
-    if (field === 'rating') {
+  setTrackField(db, change) {
+    const contentIds = idList(change.contentIds);
+    const label = (shown: string) => `Set ${change.field} to ${shown} on ${plural(contentIds.length, 'track')}`;
+    if (change.field === 'rating') {
+      const { field, value } = change;
       if (!Number.isInteger(value) || value < 0 || value > 5) fail('Ratings go from 0 to 5.');
-      args.value = value;
-      shown = value ? plural(value, 'star') : 'none';
-    } else if (field === 'color') {
-      args.value = String(value || '0');
-      shown = args.value === '0' ? 'none' : row(db, 'djmdColor', args.value, 'That colour').Commnt;
-    } else if (field === 'comment') {
-      args.value = String(value ?? '');
-      shown = args.value ? `"${args.value.slice(0, 60)}"` : 'empty';
-    } else if (field === 'genre') {
-      args.value = value ? cleanName(value) : '';
-      args.genre = { id: newId(db, 'djmdGenre'), uuid: randomUUID() };
-      shown = args.value ? `"${args.value}"` : 'none';
-    } else fail(`Unknown field: ${field}`);
-    return [args, `Set ${field} to ${shown} on ${plural(ids.length, 'track')}`];
+      return [{ contentIds, field, value }, label(value ? plural(value, 'star') : 'none')];
+    }
+    if (change.field === 'color') {
+      const value = String(change.value || '0');
+      return [{ contentIds, field: 'color', value },
+        label(value === '0' ? 'none' : row(db, 'djmdColor', value, 'That colour').Commnt)];
+    }
+    if (change.field === 'comment') {
+      const value = String(change.value ?? '');
+      return [{ contentIds, field: 'comment', value }, label(value ? `"${value.slice(0, 60)}"` : 'empty')];
+    }
+    if (change.field === 'genre') {
+      const value = change.value ? cleanName(change.value) : '';
+      return [{ contentIds, field: 'genre', value, genre: { id: newId(db, 'djmdGenre'), uuid: randomUUID() } },
+        label(value ? `"${value}"` : 'none')];
+    }
+    return fail(`Unknown field: ${(change as { field: string }).field}`);
   },
   createTag(db, { name, categoryId }) {
     const n = cleanName(name);
@@ -345,9 +403,9 @@ const builders = {
   reconnectTracks(db, { items }) {
     if (!Array.isArray(items) || !items.length) fail('Nothing is selected.');
     const missing = new Map(findMissing(db).tracks.map((t) => [t.id, t]));
-    const moves = [];
-    const swaps = [];
-    const taken = new Map(); // file -> track that gets it in this same edit
+    const moves: OpArgs['reconnectTracks']['moves'] = [];
+    const swaps: OpArgs['reconnectTracks']['swaps'] = [];
+    const taken = new Map<string, string>(); // file -> track that gets it in this same edit
     for (const { id, path } of items) {
       const t = missing.get(String(id)) ?? fail('A selected track is no longer missing.');
       const o = t.options.find((x) => x.path === path) ?? fail(`The file for "${t.title}" is no longer there.`);
@@ -364,15 +422,15 @@ const builders = {
   },
 };
 
-function buildOp(db, type, input) {
+export function buildOp<T extends EditType>(db: Database, type: T, input: EditInputs[T]): Op<T> {
   if (!Object.hasOwn(builders, type)) fail(`Unknown edit: ${type}`);
   const [args, label] = builders[type](db, input ?? {});
   return { type, args, label, ts: timestamp() };
 }
 
 /** Structural checks run after replaying edits, before anything is committed. */
-function checkIntegrity(db) {
-  const none = (sql, msg) => { if (db.prepare(sql).get()) fail(`Safety check failed: ${msg}`); };
+export function checkIntegrity(db: Database) {
+  const none = (sql: string, msg: string) => { if (db.prepare(sql).get()) fail(`Safety check failed: ${msg}`); };
   none(`select 1 from djmdSongPlaylist s left join djmdPlaylist p on p.ID = s.PlaylistID where p.ID is null`,
     'a track entry points to a missing playlist.');
   none(`select 1 from djmdPlaylist c left join djmdPlaylist p on p.ID = c.ParentID
@@ -384,5 +442,3 @@ function checkIntegrity(db) {
   const result = db.pragma('quick_check', { simple: true });
   if (result !== 'ok') fail(`Safety check failed: ${result}`);
 }
-
-module.exports = { buildOp, runOp, checkIntegrity };

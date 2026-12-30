@@ -2,6 +2,7 @@
   "name": "rekordbox-manager",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "packageManager": "bun@1.2.19",
   "description": "Browse and edit a rekordbox 6/7 library, with every edit tried on a copy first",
   "main": "out/main/index.js",
@@ -10,7 +11,7 @@
     "dev": "electron-vite dev --watch",
     "build": "electron-vite build",
     "typecheck": "tsc",
-    "test": "bun test/run.js"
+    "test": "bun test/run.ts"
   },
   "dependencies": {
     "better-sqlite3-multiple-ciphers": "13.2.0"

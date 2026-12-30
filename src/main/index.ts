@@ -1,9 +1,11 @@
-const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
-const fs = require('node:fs');
-const path = require('node:path');
-const { createHash } = require('node:crypto');
-const { Store } = require('../lib/store');
-const { configuredLibrary, defaultLibrary, hasLibrary, runningPrograms } = require('../lib/locate');
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { ActionName, Actions, Dropped, LibraryChoice, Reply } from '../shared/messages.ts';
+import { fail, messageOf } from './errors.ts';
+import { configuredLibrary, defaultLibrary, hasLibrary, runningPrograms } from './locate.ts';
+import { Store } from './store.ts';
 
 // Test runs point these at throwaway folders instead of the real library.
 if (process.env.RBM_DATA_DIR) app.setPath('userData', process.env.RBM_DATA_DIR);
@@ -12,14 +14,14 @@ const dataRoot = process.env.RBM_DATA_DIR || path.join(app.getPath('home'), 'Rek
 if (!app.requestSingleInstanceLock()) app.exit(); // two windows would fight over the working copy
 const appData = process.env.RBM_APPDATA || app.getPath('appData');
 
-let win;
-let store = null;
-let current = null;
+let win: BrowserWindow | null = null;
+let store: Store | null = null;
+let current: string | null = null;
 
 const settingsFile = () => path.join(dataRoot, 'settings.json');
-const same = (a, b) => !!a && !!b && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+const same = (a: string | null, b: string | null) => !!a && !!b && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 
-function readSettings() {
+function readSettings(): { folders?: string[] } {
   try {
     return JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
   } catch {
@@ -27,16 +29,16 @@ function readSettings() {
   }
 }
 
-function libraries() {
+function libraries(): LibraryChoice[] {
   const configured = configuredLibrary(appData);
-  const dirs = [configured, defaultLibrary(appData), ...(readSettings().folders ?? [])].filter(Boolean);
+  const dirs = [configured, defaultLibrary(appData), ...(readSettings().folders ?? [])].filter((dir) => dir != null);
   return dirs
     .filter((dir, i) => dirs.findIndex((d) => same(d, dir)) === i)
     .map((dir) => ({ dir, available: hasLibrary(dir), configured: same(dir, configured), current: same(dir, current) }))
     .filter((l) => l.available || l.configured);
 }
 
-function openLibrary(dir) {
+function openLibrary(dir: string): Dropped {
   // Each library keeps its own pending changes and backups.
   const id = createHash('sha256').update(path.resolve(dir).toLowerCase()).digest('hex').slice(0, 12);
   const next = new Store({
@@ -51,30 +53,33 @@ function openLibrary(dir) {
   return dropped;
 }
 
-function ensureOpen() {
+function ensureOpen(): Dropped {
   if (store) return [];
   const found = libraries().find((l) => l.available); // the library rekordbox uses comes first
   if (!found) throw new Error('No rekordbox library was found. Connect the drive it is on, or choose its folder.');
   return openLibrary(found.dir);
 }
 
-const actions = {
+const opened = () => store ?? fail('No library is open.');
+
+const actions: { [A in ActionName]: (...input: Parameters<Actions[A]>) => ReturnType<Actions[A]> | Promise<ReturnType<Actions[A]>> } = {
   load: () => ensureOpen(),
   refresh: () => (store ? store.refresh() : ensureOpen()),
-  edit: ({ type, input }) => store.edit(type, input),
-  missing: () => store.missing(),
-  undo: () => store.undo(),
-  discard: () => store.discard(),
-  apply: () => store.apply(),
-  restore: ({ id }) => store.restore(id),
+  edit: ({ type, input }) => opened().edit(type, input),
+  missing: () => opened().missing(),
+  undo: () => opened().undo(),
+  discard: () => opened().discard(),
+  apply: () => opened().apply(),
+  restore: ({ id }) => opened().restore(id),
   switchLibrary: ({ dir }) => {
     if (!libraries().some((l) => l.available && same(l.dir, dir))) throw new Error('That library is not available.');
     return openLibrary(dir);
   },
   chooseLibrary: async () => {
+    if (!win) return [];
     const pick = await dialog.showOpenDialog(win, { title: 'Choose the folder that contains master.db', properties: ['openDirectory'] });
-    if (pick.canceled) return [];
     const dir = pick.filePaths[0];
+    if (pick.canceled || !dir) return [];
     if (!hasLibrary(dir)) throw new Error('There is no master.db in that folder.');
     const dropped = openLibrary(dir);
     const settings = readSettings();
@@ -82,20 +87,21 @@ const actions = {
     fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2));
     return dropped;
   },
-  showBackups: () => shell.openPath(store.backupDir),
+  showBackups: async () => { await shell.openPath(opened().backupDir); },
 };
 
 // Actions run one at a time, so an edit can never land in the middle of an apply.
-let queue = Promise.resolve();
+let queue: Promise<unknown> = Promise.resolve();
 
-ipcMain.handle('rbm', (event, name, input) => {
-  if (event.senderFrame !== win.webContents.mainFrame || !Object.hasOwn(actions, name)) throw new Error('Not allowed');
+ipcMain.handle('rbm', (event, name: ActionName, input: unknown) => {
+  if (!win || event.senderFrame !== win.webContents.mainFrame || !Object.hasOwn(actions, name)) throw new Error('Not allowed');
+  const run = actions[name] as (input: unknown) => unknown;
   const job = queue.then(async () => {
-    const reply = {};
+    const reply: Reply = { libraries: [] };
     try {
-      reply.result = await actions[name](input ?? {});
+      reply.result = await run(input ?? {});
     } catch (err) {
-      reply.error = err.message;
+      reply.error = messageOf(err);
     }
     reply.libraries = libraries();
     if (store?.db) {
@@ -110,8 +116,8 @@ ipcMain.handle('rbm', (event, name, input) => {
 
 app.on('second-instance', () => { win?.restore(); win?.focus(); });
 
-app.whenReady().then(() => {
-  win = new BrowserWindow({
+void app.whenReady().then(() => {
+  const created = new BrowserWindow({
     width: 1400,
     height: 860,
     minWidth: 940,
@@ -119,14 +125,15 @@ app.whenReady().then(() => {
     backgroundColor: '#16181c',
     title: 'Rekordbox Manager',
     autoHideMenuBar: true,
-    webPreferences: { preload: path.join(__dirname, '../preload/index.js'), contextIsolation: true, sandbox: true },
+    webPreferences: { preload: path.join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, sandbox: true },
   });
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win = created;
+  created.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   // Only reloading the page itself is allowed, which `bun run dev` does after a change.
-  win.webContents.on('will-navigate', (e) => { if (e.url !== win.webContents.getURL()) e.preventDefault(); });
+  created.webContents.on('will-navigate', (e) => { if (e.url !== created.webContents.getURL()) e.preventDefault(); });
   // `bun run dev` serves the window from a local address so changes show up right away.
-  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL);
-  else win.loadFile(path.join(__dirname, '../renderer/index.html'));
+  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) void created.loadURL(process.env.ELECTRON_RENDERER_URL);
+  else void created.loadFile(path.join(import.meta.dirname, '../renderer/index.html'));
 });
 
 app.on('window-all-closed', () => {
