@@ -36,7 +36,7 @@ The app works at the end of every stage. The work happens on a branch, so `main`
    action the window can ask for, so a wrong field name fails the type check. Done when all tests pass and the
    old and new code, given the same list of edits on copies of the same library, produce identical databases and
    playlist files.
-3. **Window.** Rebuild in React with the same look. The old window stays in use until the new one can replace it.
+3. **Window (done).** Rebuild in React with the same look. The old window stays in use until the new one can replace it.
    Each part is its own commit:
    1. Playlist tree and track list. Sorting, filtering and duplicate finding move to `src/shared` and get tests.
    2. Editing panel.
@@ -55,7 +55,14 @@ Measured on 2026-12-29 on a copy of the real library (4,481 tracks, 57 playlists
 | Read the whole library again | 12 ms |
 | Copy it to the window (1.4 MB, estimated outside the app) | 8 ms |
 
-Drawing the window is not included. It is measured in stage 3, old window against new.
+Drawing the window, old against new, also on a copy of the real library:
+
+| Action | Old window | React window |
+|---|---|---|
+| Select a track | 5 ms | 5 ms |
+| Sort by artist | 138 ms | 12 ms |
+| Type in search | 31 ms | 8 ms |
+| Rate a track, until it shows | 206 ms | 47 ms |
 
 ## Already built
 

@@ -132,9 +132,8 @@ void app.whenReady().then(() => {
   // Only reloading the page itself is allowed, which `bun run dev` does after a change.
   created.webContents.on('will-navigate', (e) => { if (e.url !== created.webContents.getURL()) e.preventDefault(); });
   // `bun run dev` serves the window from a local address so changes show up right away.
-  const page = process.env.RBM_REACT ? 'react.html' : 'index.html';
-  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) void created.loadURL(`${process.env.ELECTRON_RENDERER_URL}/${page}`);
-  else void created.loadFile(path.join(import.meta.dirname, '../renderer', page));
+  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) void created.loadURL(process.env.ELECTRON_RENDERER_URL);
+  else void created.loadFile(path.join(import.meta.dirname, '../renderer/index.html'));
 });
 
 app.on('window-all-closed', () => {

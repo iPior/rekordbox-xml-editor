@@ -15,9 +15,5 @@ export default defineConfig({
   main: {},
   // The window is sandboxed, and there Electron only accepts CommonJS.
   preload: { build: { rolldownOptions: { output: { format: 'cjs', entryFileNames: '[name].cjs' } } } },
-  renderer: {
-    plugins: [react(), devAccess],
-    // Both windows until the React one can replace the old one.
-    build: { rolldownOptions: { input: ['src/renderer/index.html', 'src/renderer/react.html'] } },
-  },
+  renderer: { plugins: [react(), devAccess] },
 });
