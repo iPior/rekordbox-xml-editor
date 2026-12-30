@@ -1,6 +1,6 @@
 # Rewrite plan: TypeScript
 
-Status: agreed on 2026-12-29.
+Status: finished on 2026-12-29.
 
 ## Goal
 
@@ -43,7 +43,7 @@ The app works at the end of every stage. The work happens on a branch, so `main`
    3. Dialogs and menus: changes, backups, missing files, names, the right-click menu.
 
    Done when everything the current window can do is ticked off a list, including drag and drop and keyboard shortcuts.
-4. **Final check.** Edit a copy of the library and open it in rekordbox, as before. Then merge to `main`.
+4. **Final check (done).** Edit a copy of the library and open it in rekordbox, as before. Then merge to `main`.
 
 ## Speed
 
