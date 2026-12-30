@@ -5,7 +5,7 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "target": "es2024",
-    "lib": ["es2024", "dom", "dom.iterable"],
+    "lib": ["es2024"],
     "types": ["node"],
     "module": "preserve",
     "moduleResolution": "bundler",
@@ -16,5 +16,5 @@
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "test", "electron.vite.config.ts"]
+  "include": ["src/main", "src/preload", "src/shared", "test", "electron.vite.config.ts"]
 }
