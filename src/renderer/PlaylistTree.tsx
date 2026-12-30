@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import type { LibraryState, Playlist } from '../shared/library.ts';
 import { isFolder, isPlaylist, isProtected, type View } from '../shared/tracks.ts';
-import { classes, dragSource, useDropTarget } from './drag.ts';
+import { classes } from './classes.ts';
+import { dragSource, useDropTarget } from './drag.ts';
 import type { Edit } from './useLibrary.ts';
 
 const FIXED = [['all', 'All tracks'], ['loose', 'Not in any playlist'], ['dupes', 'Possible duplicates']] as const;

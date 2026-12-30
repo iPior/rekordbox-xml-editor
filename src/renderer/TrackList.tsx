@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { pickAll, pickRow, type Selection } from '../shared/selection.ts';
 import { titleOf, type Row, type Sort, type SortKey } from '../shared/tracks.ts';
+import { classes } from './classes.ts';
 import { Dot } from './Dot.tsx';
-import { classes, dragSource, useDropTarget, type Drag } from './drag.ts';
+import { dragSource, useDropTarget, type Drag } from './drag.ts';
 
 const ROW = 28;
 const EXTRA = 8; // rows drawn above and below what is visible

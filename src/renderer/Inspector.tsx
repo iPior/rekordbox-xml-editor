@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type Ref } from 'react';
 import type { LibraryState, MyTag, Playlist } from '../shared/library.ts';
 import { isFolder, isPlaylist, isProtected, titleOf, type ListedTrack } from '../shared/tracks.ts';
+import { classes } from './classes.ts';
 import { Dot } from './Dot.tsx';
-import { classes } from './drag.ts';
 import type { Edit } from './useLibrary.ts';
 
 interface Props {
