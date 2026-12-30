@@ -3,6 +3,7 @@ import { fitSelection, NOTHING } from '../shared/selection.ts';
 import { canReorder, defaultSort, indexTracks, isFiltering, listRows, NO_FILTERS, type Filters, type Row, type Sort, type View } from '../shared/tracks.ts';
 import { FilterBar } from './FilterBar.tsx';
 import { Header, Notices } from './Header.tsx';
+import { Inspector } from './Inspector.tsx';
 import { PlaylistTree } from './PlaylistTree.tsx';
 import { TrackHead, TrackList } from './TrackList.tsx';
 import { useLibrary } from './useLibrary.ts';
@@ -94,7 +95,14 @@ export function App() {
               if (view.kind === 'playlist') void edit('reorderTracks', { playlistId: view.id, entryIds, beforeId });
             }} />
         </section>
+        <aside id="inspector" aria-label="Selected tracks">
+          {lib && index && (
+            <Inspector lib={lib} tracks={tracks} tagsOf={index.tagsOf} onRemove={removeSelected} onNewTag={() => {}} edit={edit}
+              openPlaylist={view.kind === 'playlist' ? lib.playlists.find((p) => p.id === view.id) : undefined} />
+          )}
+        </aside>
       </main>
+      <datalist id="genres">{lib?.genres.map((g) => <option key={g} value={g} />)}</datalist>
       <div id="toast" role="alert" className={toast?.bad ? 'bad' : ''} hidden={!toast}>{toast?.text}</div>
     </>
   );
