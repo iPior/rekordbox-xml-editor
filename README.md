@@ -5,6 +5,8 @@ Browse and edit a rekordbox 6/7 library.
     bun install
     bun start
     bun run test   (not "bun test": the tests need Electron)
+    bun run typecheck
+    bun run dev    (reloads while you change the code; it opens your real library, like bun start)
 
 ## How edits are saved
 

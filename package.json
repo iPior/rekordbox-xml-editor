@@ -4,15 +4,22 @@
   "private": true,
   "packageManager": "bun@1.2.19",
   "description": "Browse and edit a rekordbox 6/7 library, with every edit tried on a copy first",
-  "main": "src/main.js",
+  "main": "out/main/index.js",
   "scripts": {
-    "start": "electron .",
+    "start": "electron-vite preview",
+    "dev": "electron-vite dev --watch",
+    "build": "electron-vite build",
+    "typecheck": "tsc",
     "test": "bun test/run.js"
   },
   "dependencies": {
     "better-sqlite3-multiple-ciphers": "13.2.0"
   },
   "devDependencies": {
-    "electron": "45.8.3"
+    "@types/node": "24.19.5",
+    "electron": "45.8.3",
+    "electron-vite": "6.0.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
   }
 }

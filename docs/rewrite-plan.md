@@ -16,7 +16,7 @@ library must behave exactly as it does now. No new features and no redesign unti
 | Window | Rebuild it in React | It is one 627-line file with no tests, and the old versions used React. |
 | Messages | Keep sending the whole library to the window after each edit | Simple, and fast enough (see Speed). |
 | Build | Bun and electron-vite | Same tools as the old Electron version. |
-| Tests | Run the TypeScript directly, no build step | Electron 45 ran a simple TypeScript file as is. Not tried with the app's own code. |
+| Tests | Run the TypeScript directly, no build step | Electron 45 runs TypeScript as is, including the database module. |
 | Layout | One package | The old monorepo only existed to compare Electron with Tauri. |
 | Your data | Same folders and file formats | Existing backups and pending changes keep working. |
 
@@ -30,8 +30,8 @@ library must behave exactly as it does now. No new features and no redesign unti
 
 The app works at the end of every stage. The work happens on a branch, so `main` keeps the working app until the end.
 
-0. **Before starting.** Commit Missing files to `main`, so there is a fixed version to compare against.
-1. **Tooling.** electron-vite, strict TypeScript, `bun run typecheck`. Existing code runs unchanged.
+0. **Before starting (done).** Commit Missing files to `main`, so there is a fixed version to compare against.
+1. **Tooling (done).** electron-vite, strict TypeScript, `bun run typecheck`. Existing code runs unchanged.
 2. **Saving code and messages.** Port `src/lib` and its tests, with one typed definition of every edit and every
    action the window can ask for, so a wrong field name fails the type check. Done when all tests pass and the
    old and new code, given the same list of edits on copies of the same library, produce identical databases and

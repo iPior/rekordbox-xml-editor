@@ -2,8 +2,8 @@ const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { Store } = require('./lib/store');
-const { configuredLibrary, defaultLibrary, hasLibrary, runningPrograms } = require('./lib/locate');
+const { Store } = require('../lib/store');
+const { configuredLibrary, defaultLibrary, hasLibrary, runningPrograms } = require('../lib/locate');
 
 // Test runs point these at throwaway folders instead of the real library.
 if (process.env.RBM_DATA_DIR) app.setPath('userData', process.env.RBM_DATA_DIR);
@@ -119,11 +119,14 @@ app.whenReady().then(() => {
     backgroundColor: '#16181c',
     title: 'Rekordbox Manager',
     autoHideMenuBar: true,
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
+    webPreferences: { preload: path.join(__dirname, '../preload/index.js'), contextIsolation: true, sandbox: true },
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('will-navigate', (e) => e.preventDefault());
-  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  // Only reloading the page itself is allowed, which `bun run dev` does after a change.
+  win.webContents.on('will-navigate', (e) => { if (e.url !== win.webContents.getURL()) e.preventDefault(); });
+  // `bun run dev` serves the window from a local address so changes show up right away.
+  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL);
+  else win.loadFile(path.join(__dirname, '../renderer/index.html'));
 });
 
 app.on('window-all-closed', () => {
