@@ -16,6 +16,14 @@ Browse and edit a rekordbox 6/7 library.
 Rekordbox must be closed for applying and restoring. Pending changes, working copies and backups are in
 `Rekordbox Manager` in your user folder, separately for each library. Backups are never deleted automatically.
 
+## Missing files
+
+**Missing files** lists tracks whose music file was moved, with the same file in its new folder. It needs exactly
+the same name and size, and only looks in folders that already have tracks from this library.
+
+- If no track uses the found file, the broken track is pointed at it and keeps its playlists and cue points.
+- If another track already uses it, playlists switch to that track. The broken one stays in the collection.
+
 ## Limits
 
 - rekordbox has no official way to edit its database. A rekordbox update could change the format.

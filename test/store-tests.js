@@ -42,7 +42,10 @@ function setup(t) {
   db.pragma('journal_mode=wal');
   db.exec(`
     create table djmdContent (ID text primary key, Title text, ArtistID text, AlbumID text, GenreID text, KeyID text,
-      BPM integer, Length integer, Rating integer, ColorID text, Commnt text, StockDate text, DJPlayCount integer, FolderPath text, ${COMMON});
+      BPM integer, Length integer, Rating integer, ColorID text, Commnt text, StockDate text, DJPlayCount integer, FolderPath text,
+      FileSize integer, rb_file_id text, ${COMMON});
+    create table djmdProperty (DBID text primary key, BaseDBDrive text, CurrentDBDrive text);
+    create table djmdCue (ID text primary key, ContentID text, Kind integer, InMsec integer, ${COMMON});
     create table djmdArtist (ID text primary key, Name text, ${COMMON});
     create table djmdAlbum (ID text primary key, Name text, ${COMMON});
     create table djmdKey (ID text primary key, ScaleName text, ${COMMON});
@@ -279,4 +282,94 @@ test('applying stops if rekordbox removed something a change needs', async (t) =
   await assert.rejects(store.apply(), /not touched/);
   assert.equal(live('select Rating r from djmdContent where ID = 1')[0].r, 0);
   assert.equal(store.backups().length, 0);
+});
+
+/* ---- missing files ---- */
+
+// Tracks 1-4 are in "Inside" (11). Their files are in `music`, which the library knows by another drive letter.
+function withMusic(t, files, tracks) {
+  const s = setup(t);
+  const music = path.join(path.dirname(s.libraryDir), 'music').replace(/\\/g, '/');
+  for (const [name, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(music, name)), { recursive: true });
+    fs.writeFileSync(path.join(music, name), text);
+  }
+  const inLibrary = (name) => (process.platform === 'win32' ? `Q:/${music.slice(3)}/${name}` : `${music}/${name}`);
+  const sql = (fn) => { const d = openDb(s.file); try { fn(d); } finally { d.close(); } };
+  sql((d) => {
+    if (process.platform === 'win32') d.prepare('insert into djmdProperty values (?, ?, ?)').run('1', 'Q:/', music.slice(0, 3));
+    for (const [id, name, size] of tracks) {
+      d.prepare('update djmdContent set FolderPath = ?, FileSize = ? where ID = ?').run(inLibrary(name), size, id);
+    }
+  });
+  s.store.refresh();
+  return { ...s, music, inLibrary, sql };
+}
+
+test('a track whose file was moved is pointed at the new place', async (t) => {
+  const { store, live, inLibrary, order } = withMusic(t, { 'a/keep.mp3': 'keep', 'a/sub/one.mp3': 'one!' },
+    [['1', 'a/one.mp3', 4], ['2', 'a/keep.mp3', 4]]);
+  const { tracks, offline } = store.missing();
+  assert.equal(offline, 0);
+  assert.deepEqual(tracks.map((x) => [x.id, x.playlists, x.options.map((o) => [o.path, o.contentId])]),
+    [['1', ['Inside'], [[inLibrary('a/sub/one.mp3'), null]]]]);
+  store.edit('reconnectTracks', { items: [{ id: '1', path: inLibrary('a/sub/one.mp3') }] });
+  assert.equal(store.missing().tracks.length, 0);
+  await store.apply();
+  assert.deepEqual(live('select FolderPath p, rb_file_id f, rb_local_usn u from djmdContent where ID = 1'),
+    [{ p: inLibrary('a/sub/one.mp3'), f: '0', u: 101 }]);
+  assert.equal(order('11'), '1234');
+});
+
+test('playlists switch to the track that already has the file, without doubling it', async (t) => {
+  const { store, live, order, sql, inLibrary, xml } = withMusic(t, { 'a/sub/one.mp3': 'one!', 'a/x.mp3': '' },
+    [['1', 'a/one.mp3', 4], ['5', 'a/sub/one.mp3', 4]]);
+  sql((d) => {
+    const add = d.prepare(`insert into djmdSongPlaylist (ID, PlaylistID, ContentID, TrackNo, created_at, updated_at) values (?, ?, ?, ?, '${T0}', '${T0}')`);
+    add.run('t1', '12', '5', 1);
+    add.run('t2', '12', '1', 2);
+    add.run('t3', '12', '3', 3);
+    add.run('c1', '200000', '1', 1);
+    d.prepare(`insert into djmdCue (ID, ContentID, Kind, InMsec, created_at, updated_at) values ('q', '1', 1, 500, '${T0}', '${T0}')`).run();
+    d.prepare('update djmdContent set FolderPath = ? where ID = 2').run(inLibrary('a/x.mp3'));
+  });
+  store.refresh();
+  const [track] = store.missing().tracks;
+  assert.deepEqual([track.id, track.playlists, track.options[0].contentId, track.options[0].extras],
+    ['1', ['Inside', 'Top'], '5', ['cue points']]);
+  store.edit('reconnectTracks', { items: [{ id: '1', path: track.options[0].path }] });
+  await store.apply();
+  assert.equal(order('11'), '5234');
+  assert.equal(order('12'), '53');
+  assert.deepEqual(live('select ContentID c from djmdSongPlaylist where PlaylistID = 200000'), [{ c: '1' }]);
+  assert.deepEqual(live('select FolderPath p from djmdContent where ID = 1'), [{ p: inLibrary('a/one.mp3') }]);
+  assert.match(xml(), /Id="B"[^>]*Timestamp="\d{13}"/);
+  assert.deepEqual(store.missing().tracks[0].playlists, []);
+});
+
+test('two broken tracks with the same file end up as one track', async (t) => {
+  const { store, order, inLibrary } = withMusic(t, { 'a/sub/one.mp3': 'one!', 'a/x.mp3': '' },
+    [['1', 'a/one.mp3', 4], ['2', 'a/x.mp3', 0], ['3', 'b/one.mp3', 4]]);
+  store.edit('reconnectTracks', { items: ['1', '3'].map((id) => ({ id, path: inLibrary('a/sub/one.mp3') })) });
+  assert.equal(order('11'), '124');
+});
+
+test('files that only look alike, or were thrown away, are not offered', async (t) => {
+  const { store, inLibrary, sql } = withMusic(t,
+    { 'a/x.mp3': '', 'a/size/one.mp3': 'longer', 'a/case/ONE.mp3': 'one!', 'a/$RECYCLE.BIN/one.mp3': 'one!' },
+    [['1', 'a/one.mp3', 4], ['2', 'a/x.mp3', 0]]);
+  sql((d) => d.prepare("update djmdContent set FolderPath = 'spotify:track:1' where ID = 4").run());
+  store.refresh();
+  assert.deepEqual(store.missing().tracks.map((x) => [x.id, x.options.length]), [['1', 0]]);
+  assert.throws(() => store.edit('reconnectTracks', { items: [{ id: '1', path: inLibrary('a/size/one.mp3') }] }), /no longer there/);
+});
+
+test('nothing is saved if a found file disappears before applying', async (t) => {
+  const { store, file, music, inLibrary } = withMusic(t, { 'a/x.mp3': '', 'a/sub/one.mp3': 'one!' },
+    [['1', 'a/one.mp3', 4], ['2', 'a/x.mp3', 0]]);
+  store.edit('reconnectTracks', { items: [{ id: '1', path: inLibrary('a/sub/one.mp3') }] });
+  fs.rmSync(path.join(music, 'a/sub/one.mp3'));
+  const before = fs.readFileSync(file);
+  await assert.rejects(store.apply(), /was not touched.*no longer at/);
+  assert.deepEqual(fs.readFileSync(file), before);
 });

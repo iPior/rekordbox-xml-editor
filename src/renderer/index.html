@@ -10,6 +10,7 @@
   <header>
     <label class="library">Library <select id="library"></select></label>
     <span class="grow"></span>
+    <button id="show-missing">Missing files</button>
     <button id="show-backups">Backups</button>
     <button id="show-pending">No changes</button>
   </header>
@@ -64,6 +65,20 @@
       <button id="open-backups">Open folder</button>
       <span class="grow"></span>
       <button data-close>Close</button>
+    </footer>
+  </dialog>
+
+  <dialog id="missing">
+    <h2>Missing files</h2>
+    <p id="missing-summary"></p>
+    <ul id="missing-list"></ul>
+    <details id="missing-rest"><summary></summary><ul></ul></details>
+    <p id="missing-error" class="error" role="alert"></p>
+    <footer>
+      <button id="missing-none">Untick all</button>
+      <span class="grow"></span>
+      <button data-close>Close</button>
+      <button id="reconnect" class="primary">Reconnect</button>
     </footer>
   </dialog>
 

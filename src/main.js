@@ -62,6 +62,7 @@ const actions = {
   load: () => ensureOpen(),
   refresh: () => (store ? store.refresh() : ensureOpen()),
   edit: ({ type, input }) => store.edit(type, input),
+  missing: () => store.missing(),
   undo: () => store.undo(),
   discard: () => store.discard(),
   apply: () => store.apply(),

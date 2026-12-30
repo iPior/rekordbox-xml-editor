@@ -1,7 +1,9 @@
 // Every edit is a small, self-contained operation. buildOp() turns a request from the window into
 // one, choosing any new IDs up front, so replaying it on another copy gives an identical result.
 
+const fs = require('node:fs');
 const { randomUUID, randomInt } = require('node:crypto');
+const { findMissing } = require('./missing');
 
 const PROTECTED_PLAYLISTS = new Set(['100000', '200000']); // created and managed by rekordbox
 const PLAYLIST = 0;
@@ -219,6 +221,40 @@ const handlers = {
     const del = c.db.prepare('delete from djmdSongMyTag where ID = ?');
     for (const cid of contentIds) for (const s of get.all(tagId, cid)) del.run(local(s, 'A tag').ID);
   },
+
+  // moves: the track gets its file's new place. swaps: playlists use another track that has the same file.
+  reconnectTracks(c, { moves, swaps }) {
+    const used = c.db.prepare('select 1 from djmdContent where FolderPath = ? and rb_local_deleted = 0');
+    // Relocate in rekordbox 7.3 changes these same columns and also sets the file ID to 0.
+    const move = c.db.prepare(`
+      update djmdContent set FolderPath = ?, rb_file_id = '0', rb_local_usn = ?, updated_at = ? where ID = ?`);
+    for (const m of moves) {
+      const t = getTrack(c.db, m.id);
+      if (t.FolderPath !== m.from) fail(`"${t.Title}" has been given another file since.`);
+      if (used.get(m.to)) fail(`The file for "${t.Title}" is used by another track now.`);
+      if (!fs.existsSync(m.file)) fail(`The file for "${t.Title}" is no longer at ${m.file}.`);
+      move.run(m.to, c.usn, c.ts, t.ID);
+    }
+    const inPlaylists = c.db.prepare(`
+      select s.ID, s.PlaylistID, s.usn from djmdSongPlaylist s join djmdPlaylist p on p.ID = s.PlaylistID
+      where s.ContentID = ? and s.rb_local_deleted = 0 and p.rb_local_deleted = 0 and p.Attribute = ${PLAYLIST}`);
+    const has = c.db.prepare('select 1 from djmdSongPlaylist where PlaylistID = ? and ContentID = ? and rb_local_deleted = 0');
+    const swap = c.db.prepare('update djmdSongPlaylist set ContentID = ?, rb_local_usn = ?, updated_at = ? where ID = ?');
+    const del = c.db.prepare('delete from djmdSongPlaylist where ID = ?');
+    for (const { from, to } of swaps) {
+      row(c.db, 'djmdContent', to, 'A replacement track');
+      for (const s of inPlaylists.all(from)) {
+        if (PROTECTED_PLAYLISTS.has(s.PlaylistID)) continue;
+        getTrackPlaylist(c.db, s.PlaylistID);
+        local(s, 'A playlist entry');
+        if (has.get(s.PlaylistID, to)) {
+          del.run(s.ID);
+          renumberSongs(c, songs(c.db, s.PlaylistID));
+        } else swap.run(to, c.usn, c.ts, s.ID);
+        touch(c, s.PlaylistID, true);
+      }
+    }
+  },
 };
 
 /** Runs one operation inside the caller's transaction. Adds changed playlists to the `playlists` map. */
@@ -305,6 +341,26 @@ const builders = {
     const ids = idList(contentIds);
     return [{ tagId: String(tagId), contentIds: ids },
       `Remove tag "${row(db, 'djmdMyTag', tagId, 'That tag').Name}" from ${plural(ids.length, 'track')}`];
+  },
+  reconnectTracks(db, { items }) {
+    if (!Array.isArray(items) || !items.length) fail('Nothing is selected.');
+    const missing = new Map(findMissing(db).tracks.map((t) => [t.id, t]));
+    const moves = [];
+    const swaps = [];
+    const taken = new Map(); // file -> track that gets it in this same edit
+    for (const { id, path } of items) {
+      const t = missing.get(String(id)) ?? fail('A selected track is no longer missing.');
+      const o = t.options.find((x) => x.path === path) ?? fail(`The file for "${t.title}" is no longer there.`);
+      const other = o.contentId ?? taken.get(o.path);
+      if (other) {
+        if (t.playlists.length) swaps.push({ from: t.id, to: other });
+      } else {
+        moves.push({ id: t.id, from: t.path, to: o.path, file: o.file });
+        taken.set(o.path, t.id);
+      }
+    }
+    if (!moves.length && !swaps.length) fail('Those tracks are not in any playlist, so there is nothing to fix.');
+    return [{ moves, swaps }, `Reconnect ${plural(moves.length + swaps.length, 'track')} to ${moves.length + swaps.length === 1 ? 'its file' : 'their files'}`];
   },
 };
 

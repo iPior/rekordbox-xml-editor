@@ -193,7 +193,7 @@ function renderHeader() {
   const n = lib?.pending.length ?? 0;
   $('show-pending').textContent = n ? `Review ${n} change${n === 1 ? '' : 's'}` : 'No changes';
   $('show-pending').classList.toggle('primary', n > 0);
-  for (const id of ['show-pending', 'show-backups', 'new-playlist', 'new-folder']) $(id).disabled = !lib;
+  for (const id of ['show-pending', 'show-backups', 'show-missing', 'new-playlist', 'new-folder']) $(id).disabled = !lib;
 }
 
 function setView(v) {
@@ -492,6 +492,70 @@ function playlistMenu(p, x, y) {
   menu.firstChild.focus();
 }
 
+/* ---- missing files ---- */
+
+const folderOf = (p) => p.slice(0, p.lastIndexOf('/'));
+
+async function showMissing() {
+  const reply = await window.rbm('missing');
+  if (reply.error) { toast(reply.error, true); return; }
+  const { tracks, offline } = reply.result;
+  const fixable = tracks.filter((t) => t.options.length && (t.playlists.length || !t.options[0].contentId));
+  const unused = tracks.filter((t) => t.options.length && !fixable.includes(t));
+  const lost = tracks.filter((t) => !t.options.length);
+  const n = (count, word) => `${count.toLocaleString()} ${word}${count === 1 ? '' : 's'}`;
+
+  $('missing-summary').textContent = [
+    !tracks.length ? 'Every track has its file.' : `${n(tracks.length, 'track')} can't find the music file.`,
+    fixable.length ? `The same file is in another folder for the ${fixable.length === 1 ? 'one' : fixable.length.toLocaleString()} below.` : '',
+    offline ? `${n(offline, 'track')} not checked, because the drive isn't connected.` : '',
+  ].filter(Boolean).join(' ');
+
+  const picks = fixable.map((t) => {
+    const check = h('input', { type: 'checkbox', checked: !t.options[0].extras.length, onchange: () => count() });
+    const choice = t.options.length > 1
+      ? h('select', { ariaLabel: `File for ${t.title}`, onchange: () => describe() }, t.options.map((o) => h('option', { value: o.path }, folderOf(o.file)))) : null;
+    const note = h('small');
+    const option = () => (choice ? t.options.find((o) => o.path === choice.value) : t.options[0]);
+    const describe = () => {
+      const o = option();
+      note.textContent = (choice ? '' : `Now in ${folderOf(o.file)}. `) + (o.contentId
+        ? `Already in your library, so ${t.playlists.join(', ')} will use that track.` : 'This track will use that file.')
+        + (o.extras.length ? ` The broken track has ${o.extras.join(' and ')} that the other one doesn't.` : '');
+      note.classList.toggle('warning', o.extras.length > 0);
+    };
+    describe();
+    const row = h('li', {}, h('label', {}, check, h('span', {}, [t.title || 'Untitled', t.artist].filter(Boolean).join(' – '),
+      h('small', {}, `Was in ${folderOf(t.file)}`), choice, note)));
+    return { t, check, option, row };
+  });
+  const chosen = () => picks.filter((p) => p.check.checked);
+  const count = () => {
+    $('reconnect').textContent = `Reconnect ${n(chosen().length, 'track')}`;
+    $('reconnect').disabled = !chosen().length;
+  };
+  count();
+
+  $('missing-list').replaceChildren(...picks.map((p) => p.row));
+  $('missing-list').hidden = $('missing-none').hidden = $('reconnect').hidden = !picks.length;
+  const rest = [...unused.map((t) => [t, 'Not in any playlist, and its file is already in your library as another track']),
+    ...lost.map((t) => [t, 'No file with the same name and size was found'])];
+  $('missing-rest').hidden = !rest.length;
+  $('missing-rest').firstElementChild.textContent = `${n(rest.length, picks.length ? 'other track' : 'track')} with nothing to fix here`;
+  $('missing-rest').lastElementChild.replaceChildren(...rest.map(([t, why]) => h('li', {}, [t.title || 'Untitled', t.artist].filter(Boolean).join(' – '),
+    h('small', {}, `${t.file}. ${why}.`))));
+  $('missing-error').textContent = '';
+  $('missing-none').onclick = () => { picks.forEach((p) => { p.check.checked = false; }); count(); };
+  $('reconnect').onclick = async () => {
+    const items = chosen().map((p) => ({ id: p.t.id, path: p.option().path }));
+    await busy(() => call('edit', { type: 'reconnectTracks', input: { items } }, $('missing-error')),
+      'Added to your changes. Review them to save to the library.');
+    $('missing-none').disabled = false;
+    count();
+  };
+  if (!$('missing').open) $('missing').showModal();
+}
+
 /* ---- events ---- */
 
 document.addEventListener('mousedown', (e) => { if (!$('menu').contains(e.target)) $('menu').hidden = true; });
@@ -511,6 +575,7 @@ $('library').onchange = async (e) => {
 $('new-playlist').onclick = async () => { const name = await ask('New playlist'); if (name) edit('createPlaylist', { name }); };
 $('new-folder').onclick = async () => { const name = await ask('New folder'); if (name) edit('createPlaylist', { name, folder: true }); };
 $('show-pending').onclick = () => { $('pending-error').textContent = ''; $('pending').showModal(); };
+$('show-missing').onclick = showMissing;
 $('show-backups').onclick = () => { $('backup-error').textContent = ''; renderDialogs(); $('backups').showModal(); };
 $('open-backups').onclick = () => call('showBackups');
 $('undo').onclick = () => call('undo', null, $('pending-error'));

@@ -7,6 +7,7 @@ const { createHash } = require('node:crypto');
 const { openDb, readLibrary } = require('./db');
 const { buildOp, runOp, checkIntegrity } = require('./ops');
 const { syncPlaylistXml } = require('./playlist-xml');
+const { findMissing } = require('./missing');
 
 const DB = 'master.db';
 const XML = 'masterPlaylists6.xml';
@@ -81,6 +82,10 @@ class Store {
 
   state() {
     return { ...readLibrary(this.db), pending: this.pending.map((op) => op.label), libraryChanged: this.libraryChanged() };
+  }
+
+  missing() {
+    return findMissing(this.db);
   }
 
   edit(type, input) {
