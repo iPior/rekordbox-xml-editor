@@ -5,6 +5,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import type { EditInputs, EditType } from '../shared/messages.ts';
 import type { Database } from './db.ts';
+import { DUPLICATE_TAG, fileChecker } from './duplicates.ts';
 import { fail } from './errors.ts';
 import { findMissing } from './missing.ts';
 import type { PlaylistChanges } from './playlist-xml.ts';
@@ -33,6 +34,11 @@ interface OpArgs {
     moves: { id: string; from: string; to: string; file: string }[];
     swaps: { from: string; to: string }[];
   };
+  mergeTracks: {
+    tagId: string; // the "Duplicate" tag
+    newTag: OpArgs['createTag'] | null; // set when the library doesn't have that tag yet
+    merges: { keepId: string; replaced: NewLink[]; tags: (NewIds & { tagId: string })[] }[];
+  };
 }
 
 export interface Op<T extends EditType = EditType> {
@@ -46,7 +52,7 @@ export interface Op<T extends EditType = EditType> {
 
 interface Synced { usn: number | null }
 interface Rows {
-  djmdContent: Synced & { ID: string; Title: string | null; FolderPath: string | null };
+  djmdContent: Synced & { ID: string; Title: string | null; FolderPath: string | null; Rating: number | null };
   djmdPlaylist: Synced & { ID: string; Name: string; Attribute: number; ParentID: string };
   djmdMyTag: Synced & { ID: string; Name: string; Attribute: number };
   djmdColor: Synced & { ID: string; Commnt: string };
@@ -158,6 +164,25 @@ function placePlaylist(c: Context, id: string, parentId: string, beforeId: strin
     set.run(i + 1, c.usn, c.ts, local(s, 'A playlist').ID);
     touch(c, s.ID);
   });
+}
+
+/** Every playlist with one track gets the other one in its place, or just loses it if it has both. */
+function useInstead(c: Context, from: string, to: string) {
+  row(c.db, 'djmdContent', to, 'A replacement track');
+  const has = c.db.prepare('select 1 from djmdSongPlaylist where PlaylistID = ? and ContentID = ? and rb_local_deleted = 0');
+  const entries = c.db.prepare<[string], Synced & { ID: string; PlaylistID: string }>(`
+    select s.ID, s.PlaylistID, s.usn from djmdSongPlaylist s join djmdPlaylist p on p.ID = s.PlaylistID
+    where s.ContentID = ? and s.rb_local_deleted = 0 and p.rb_local_deleted = 0 and p.Attribute = ${PLAYLIST}`).all(from);
+  for (const s of entries) {
+    if (PROTECTED_PLAYLISTS.has(s.PlaylistID)) continue;
+    getTrackPlaylist(c.db, s.PlaylistID);
+    local(s, 'A playlist entry');
+    if (has.get(s.PlaylistID, to)) {
+      c.db.prepare('delete from djmdSongPlaylist where ID = ?').run(s.ID);
+      renumberSongs(c, songs(c.db, s.PlaylistID));
+    } else c.db.prepare('update djmdSongPlaylist set ContentID = ?, rb_local_usn = ?, updated_at = ? where ID = ?').run(to, c.usn, c.ts, s.ID);
+    touch(c, s.PlaylistID, true);
+  }
 }
 
 const handlers: { [T in EditType]: (c: Context, args: OpArgs[T]) => void } = {
@@ -290,24 +315,19 @@ const handlers: { [T in EditType]: (c: Context, args: OpArgs[T]) => void } = {
       if (!fs.existsSync(m.file)) fail(`The file for "${t.Title}" is no longer at ${m.file}.`);
       move.run(m.to, c.usn, c.ts, t.ID);
     }
-    const inPlaylists = c.db.prepare<[string], Synced & { ID: string; PlaylistID: string }>(`
-      select s.ID, s.PlaylistID, s.usn from djmdSongPlaylist s join djmdPlaylist p on p.ID = s.PlaylistID
-      where s.ContentID = ? and s.rb_local_deleted = 0 and p.rb_local_deleted = 0 and p.Attribute = ${PLAYLIST}`);
-    const has = c.db.prepare('select 1 from djmdSongPlaylist where PlaylistID = ? and ContentID = ? and rb_local_deleted = 0');
-    const swap = c.db.prepare('update djmdSongPlaylist set ContentID = ?, rb_local_usn = ?, updated_at = ? where ID = ?');
-    const del = c.db.prepare('delete from djmdSongPlaylist where ID = ?');
-    for (const { from, to } of swaps) {
-      row(c.db, 'djmdContent', to, 'A replacement track');
-      for (const s of inPlaylists.all(from)) {
-        if (PROTECTED_PLAYLISTS.has(s.PlaylistID)) continue;
-        getTrackPlaylist(c.db, s.PlaylistID);
-        local(s, 'A playlist entry');
-        if (has.get(s.PlaylistID, to)) {
-          del.run(s.ID);
-          renumberSongs(c, songs(c.db, s.PlaylistID));
-        } else swap.run(to, c.usn, c.ts, s.ID);
-        touch(c, s.PlaylistID, true);
-      }
+    for (const { from, to } of swaps) useInstead(c, from, to);
+  },
+
+  mergeTracks(c, { tagId, newTag, merges }) {
+    if (newTag) handlers.createTag(c, newTag);
+    const rate = c.db.prepare('update djmdContent set Rating = ?, rb_local_usn = ?, updated_at = ? where ID = ?');
+    for (const { keepId, replaced, tags } of merges) {
+      const keep = getTrack(c.db, keepId);
+      const rating = Math.max(...replaced.map((r) => getTrack(c.db, r.contentId).Rating ?? 0));
+      if (!keep.Rating && rating) rate.run(rating, c.usn, c.ts, keep.ID);
+      for (const { tagId, ...ids } of tags) handlers.addTag(c, { tagId, rows: [{ ...ids, contentId: keep.ID }] });
+      for (const r of replaced) useInstead(c, r.contentId, keep.ID);
+      handlers.addTag(c, { tagId, rows: replaced });
     }
   },
 };
@@ -419,6 +439,41 @@ const builders: { [T in EditType]: (db: Database, input: EditInputs[T]) => [args
     }
     if (!moves.length && !swaps.length) fail('Those tracks are not in any playlist, so there is nothing to fix.');
     return [{ moves, swaps }, `Reconnect ${plural(moves.length + swaps.length, 'track')} to ${moves.length + swaps.length === 1 ? 'its file' : 'their files'}`];
+  },
+  mergeTracks(db, { groups }) {
+    if (!Array.isArray(groups) || !groups.length) fail('Nothing is selected.');
+    const all = groups.flatMap((g) => [g.keepId, ...idList(g.replaceIds)]);
+    if (new Set(all).size !== all.length) fail('A track can only be kept or replaced once.');
+
+    const tag = db.prepare<[string], string>(`
+      select ID from djmdMyTag where Name = ? collate nocase and Attribute = 0 and rb_local_deleted = 0`).pluck().get(DUPLICATE_TAG);
+    const category = db.prepare<[], string>(`
+      select ID from djmdMyTag where Attribute = 1 and rb_local_deleted = 0 order by Seq desc`).pluck().get();
+    const newTag = tag ? null : {
+      id: newId(db, 'djmdMyTag'), uuid: randomUUID(), name: DUPLICATE_TAG,
+      categoryId: category ?? fail('This library has no My Tag categories, so replaced tracks could not be marked. Open My Tag in rekordbox once.'),
+    };
+    const tagId = tag ?? newTag!.id;
+
+    const { toDisk, isMissing } = fileChecker(db);
+    const tagsOf = db.prepare<[string], string>(`
+      select s.MyTagID from djmdSongMyTag s join djmdMyTag t on t.ID = s.MyTagID
+      where s.ContentID = ? and s.rb_local_deleted = 0 and t.rb_local_deleted = 0`).pluck();
+    const merges = groups.map(({ keepId, replaceIds }) => {
+      const keep = getTrack(db, keepId);
+      if (keep.FolderPath && isMissing(toDisk(keep.FolderPath))) fail(`The file for "${keep.Title}" is missing, so keep another copy.`);
+      const has = new Set(tagsOf.all(keep.ID));
+      const tags = [...new Set(replaceIds.flatMap((id) => tagsOf.all(id)))].filter((id) => !has.has(id) && id !== tagId);
+      return {
+        keepId: keep.ID, replaced: withIds(idList(replaceIds)),
+        tags: tags.map((id) => ({ id: randomUUID(), uuid: randomUUID(), tagId: id })),
+      };
+    });
+    const [only] = merges;
+    const label = merges.length === 1 && only
+      ? `Replace ${only.replaced.length === 1 ? 'a duplicate' : `${only.replaced.length} duplicates`} of "${getTrack(db, only.keepId).Title}"`
+      : `Replace ${plural(all.length - groups.length, 'duplicate')} of ${plural(groups.length, 'song')}`;
+    return [{ tagId, newTag, merges }, label];
   },
 };
 

@@ -17,6 +17,7 @@ const run = (file: string, shard = '0/1') => new Promise<boolean>((resolve) => {
 
 const ok = await Promise.all([
   run('tracks-tests.ts'),
+  run('duplicates-tests.ts'),
   ...Array.from({ length: SHARDS }, (_, i) => run('store-tests.ts', `${i}/${SHARDS}`)),
 ]);
 process.exit(ok.every(Boolean) ? 0 : 1);

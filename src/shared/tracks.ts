@@ -20,7 +20,7 @@ export interface TrackIndex {
   tagsOf: Map<string, Set<string>>; // track -> its tag IDs
 }
 
-export type View = { kind: 'all' | 'loose' | 'dupes' } | { kind: 'playlist'; id: string };
+export type View = { kind: 'all' | 'loose' | 'duplicates' } | { kind: 'playlist'; id: string };
 
 export type SortKey = 'no' | 'title' | 'artist' | 'bpm' | 'key' | 'genre' | 'rating' | 'color' | 'comment' | 'tags' | 'length';
 export interface Sort {
@@ -61,39 +61,13 @@ export function indexTracks(lib: Library): TrackIndex {
 }
 
 export const defaultSort = (view: View): Sort =>
-  (view.kind === 'playlist' || view.kind === 'dupes' ? { key: 'no', dir: 1 } : { key: 'title', dir: 1 });
+  ({ key: view.kind === 'playlist' ? 'no' : 'title', dir: 1 });
 
 export const isFiltering = (f: Filters) => !!(f.search.trim() || f.bpmMin || f.bpmMax || f.key || f.rating);
 
 /** Tracks can only be dragged into a new order while the playlist's own order is showing in full. */
 export const canReorder = (view: View, sort: Sort, filters: Filters) =>
   view.kind === 'playlist' && sort.key === 'no' && sort.dir === 1 && !isFiltering(filters);
-
-/** Tracks with the same title and artist and nearly the same length, next to each other. */
-export function findDuplicates<T extends Track>(tracks: T[]): T[] {
-  const groups = new Map<string, T[]>();
-  for (const t of tracks) {
-    const key = `${t.title ?? ''}|${t.artist ?? ''}`.toLowerCase().replace(/[^\p{L}\p{N}|]+/gu, '');
-    if (key.startsWith('|')) continue; // no title to compare
-    const group = groups.get(key);
-    if (group) group.push(t);
-    else groups.set(key, [t]);
-  }
-  const length = (t: T) => t.length ?? 0;
-  const out: T[] = [];
-  for (const group of groups.values()) {
-    group.sort((a, b) => length(a) - length(b));
-    let run: T[] = [];
-    const flush = () => { if (run.length > 1) out.push(...run); };
-    for (const t of group) { // same name but a clearly different length is another version
-      const last = run.at(-1);
-      if (last && length(t) - length(last) > 3) { flush(); run = []; }
-      run.push(t);
-    }
-    flush();
-  }
-  return out;
-}
 
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
@@ -109,6 +83,7 @@ function compare(a: Row, b: Row, { key, dir }: Sort): number {
 }
 
 export function listRows(lib: Library, { tracks, byId }: TrackIndex, view: View, filters: Filters, sort: Sort): Row[] {
+  if (view.kind === 'duplicates') return []; // has its own table
   let rows: Row[];
   if (view.kind === 'playlist') {
     rows = lib.entries.filter((e) => e.playlistId === view.id).flatMap((e) => {
@@ -120,7 +95,7 @@ export function listRows(lib: Library, { tracks, byId }: TrackIndex, view: View,
     if (view.kind === 'loose') {
       const used = new Set(lib.entries.map((e) => e.contentId));
       shown = tracks.filter((t) => !used.has(t.id));
-    } else if (view.kind === 'dupes') shown = findDuplicates(tracks);
+    }
     rows = shown.map((t, i) => ({ key: t.id, no: i + 1, t }));
   }
   const words = filters.search.trim().toLowerCase().split(/\s+/).filter(Boolean);

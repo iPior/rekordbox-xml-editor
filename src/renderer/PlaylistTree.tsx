@@ -5,7 +5,7 @@ import { classes } from './classes.ts';
 import { dragSource, useDropTarget } from './drag.ts';
 import type { Edit } from './useLibrary.ts';
 
-const FIXED = [['all', 'All tracks'], ['loose', 'Not in any playlist'], ['dupes', 'Possible duplicates']] as const;
+const FIXED = [['all', 'All tracks'], ['loose', 'Not in any playlist'], ['duplicates', 'Duplicates']] as const;
 
 interface Props {
   lib: LibraryState;

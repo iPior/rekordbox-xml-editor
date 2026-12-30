@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Library, Track } from '../src/shared/library.ts';
 import { fitSelection, NOTHING, pickAll, pickRow } from '../src/shared/selection.ts';
-import { canReorder, findDuplicates, indexTracks, listRows, NO_FILTERS, type Filters, type Sort, type View } from '../src/shared/tracks.ts';
+import { canReorder, indexTracks, listRows, NO_FILTERS, type Filters, type Sort, type View } from '../src/shared/tracks.ts';
 
 const track = (id: string, t: Partial<Track> = {}): Track => ({
   id, title: null, artist: null, album: null, genre: null, key: null, bpm: null, length: null, rating: 0,
@@ -59,15 +59,6 @@ test('BPM, key and rating narrow the list', () => {
   assert.equal(ids(all, { bpmMax: '121' }), 'bdc'); // tracks without a BPM count as 0
   assert.equal(ids(all, { key: '8A' }), 'a');
   assert.equal(ids(all, { rating: 4 }), 'b');
-});
-
-test('duplicates need the same title and artist and nearly the same length', () => {
-  const t = (id: string, title: string | null, length: number) => track(id, { title, artist: 'X', length });
-  const found = findDuplicates([
-    t('1', 'Song (Extended)', 300), t('2', 'song extended', 303), t('3', 'Song Extended!', 306), // each within 3 seconds of the last
-    t('4', 'Song Extended', 200), t('5', 'Other', 300), t('6', null, 300), t('7', null, 300),
-  ]);
-  assert.deepEqual(found.map((x) => x.id), ['1', '2', '3']);
 });
 
 test('tracks can only be reordered in the full playlist order', () => {

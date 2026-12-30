@@ -4,6 +4,7 @@ import { fitSelection, NOTHING } from '../shared/selection.ts';
 import { canReorder, defaultSort, indexTracks, isFiltering, isFolder, isProtected, listRows, NO_FILTERS, type Filters, type Row, type Sort, type View } from '../shared/tracks.ts';
 import { AskDialog, type Question } from './AskDialog.tsx';
 import { BackupsDialog } from './BackupsDialog.tsx';
+import { Duplicates } from './Duplicates.tsx';
 import { FilterBar } from './FilterBar.tsx';
 import { Header, Notices } from './Header.tsx';
 import { Inspector } from './Inspector.tsx';
@@ -139,6 +140,7 @@ export function App() {
             <button id="new-folder" disabled={!lib} onClick={() => askForNew(true)}>New folder</button>
           </div>
         </nav>
+        {lib && view.kind === 'duplicates' ? <Duplicates lib={lib} call={call} edit={edit} say={say} /> : <>
         <section className="tracks">
           <FilterBar filters={filters} keys={keys} searchBox={searchBox} onChange={changeFilters}
             count={lib ? `${rows.length.toLocaleString()} track${rows.length === 1 ? '' : 's'}` : ''} />
@@ -160,6 +162,7 @@ export function App() {
               openPlaylist={view.kind === 'playlist' ? lib.playlists.find((p) => p.id === view.id) : undefined} />
           )}
         </aside>
+        </>}
       </main>
       <PendingDialog open={dialog === 'pending'} lib={lib} libraries={libraries} call={call} onClose={closeDialogs} onDone={done} />
       <BackupsDialog open={dialog === 'backups'} backups={backups} hasPending={changes > 0} call={call} onClose={closeDialogs} onDone={done} />

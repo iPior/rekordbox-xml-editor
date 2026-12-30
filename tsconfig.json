@@ -16,5 +16,5 @@
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src/main", "src/preload", "src/shared", "test", "electron.vite.config.ts"]
+  "include": ["src/main", "src/preload", "src/shared", "scripts", "test", "electron.vite.config.ts"]
 }

@@ -1,5 +1,6 @@
 import SqliteDatabase from 'better-sqlite3-multiple-ciphers';
 import type { Color, Entry, Library, MyTag, Playlist, Track, TrackTag } from '../shared/library.ts';
+import { fold } from './files.ts';
 import { KEY } from './key.ts';
 
 export type Database = SqliteDatabase.Database;
@@ -18,8 +19,16 @@ export function openDb(file: string, { readonly = false } = {}): Database {
   }
 }
 
+// rekordbox keeps the drive letter a library was made with and notes which letter that drive has now.
+export function driveMap(db: Database) {
+  const { base, now } = db.prepare<[], { base?: string | null; now?: string | null }>(
+    'select BaseDBDrive base, CurrentDBDrive now from djmdProperty').get() ?? {};
+  const swap = (from?: string | null, to?: string | null) => (p: string) => (from && to && fold(p).startsWith(fold(from)) ? to + p.slice(from.length) : p);
+  return { toDisk: swap(base, now), toLibrary: swap(now, base) };
+}
+
 // rekordbox 7.3 stores the names of Spotify tracks encrypted. Those are left out rather than shown scrambled.
-const readable = (column: string) => `case when ${column} like '$A7:%' then null else ${column} end`;
+export const readable = (column: string) => `case when ${column} like '$A7:%' then null else ${column} end`;
 
 /** Everything the window needs, read in one go. */
 export function readLibrary(db: Database): Library {

@@ -87,3 +87,33 @@ export interface MissingReport {
   tracks: MissingTrack[];
   offline: number; // tracks on drives that aren't connected
 }
+
+/** One of several tracks that are the same song. */
+export interface Copy {
+  id: string;
+  title: string | null;
+  artist: string | null;
+  file: string; // where it is on disk
+  fileMissing: boolean; // false when its drive isn't connected
+  format: string; // "MP3"
+  lossless: boolean;
+  bitrate: number | null;
+  length: number | null;
+  cues: string[]; // one text per cue point, the same for the same cue
+  rating: number | null;
+  tags: string[];
+  added: string | null;
+  playlists: string[];
+  synced: boolean; // managed by Cloud Library Sync, so it can't be edited
+}
+
+export interface DuplicateGroup {
+  key: string;
+  copies: Copy[]; // best one to keep first
+}
+
+export interface DuplicateReport {
+  copies: DuplicateGroup[];
+  versions: DuplicateGroup[];
+  dismissed: DuplicateGroup[]; // marked as not duplicates
+}

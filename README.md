@@ -6,11 +6,13 @@ A desktop app for browsing and editing a rekordbox 6/7 library.
 
 ## What works so far
 
-- **Browse:** search your tracks, filter by BPM, key and rating, and sort by any column. Find possible duplicates and
-  tracks that are in no playlist.
+- **Browse:** search your tracks, filter by BPM, key and rating, and sort by any column. Find tracks that
+  are in no playlist.
 - **Playlists and folders:** create, rename, move and delete them. Add, remove and reorder tracks, with drag and drop.
 - **Tracks:** set the rating, color, genre and comment, on one track or many at once.
 - **My Tag:** create tags, and add them to tracks or remove them.
+- **Duplicates:** find copies of the same song, choose which to keep, and switch your playlists to it. The others get a
+  "Duplicate" My Tag, to remove them in rekordbox. Other versions of a song are listed separately.
 - **Missing files:** find music files that were moved to another folder, and fix the playlists that use them.
 - **Safe saving:** edits wait in a list until you apply them, and can be undone until then. They are tried on a copy
   first, and your library is backed up before anything is written. Backups can be restored from the app.

@@ -1,6 +1,6 @@
 // Everything the window can ask for, and what it gets back.
 
-import type { LibraryState, MissingReport } from './library.ts';
+import type { DuplicateReport, LibraryState, MissingReport } from './library.ts';
 
 /* ---- edits ---- */
 
@@ -21,6 +21,7 @@ export interface EditInputs {
   addTag: { tagId: string; contentIds: string[] };
   removeTag: { tagId: string; contentIds: string[] };
   reconnectTracks: { items: { id: string; path: string }[] };
+  mergeTracks: { groups: { keepId: string; replaceIds: string[] }[] };
 }
 
 export type EditType = keyof EditInputs;
@@ -51,6 +52,9 @@ export interface Actions {
   refresh(): Dropped;
   edit(request: EditRequest): void;
   missing(): MissingReport;
+  duplicates(): DuplicateReport;
+  /** Remembered by this app right away. Not a change to the library. */
+  markNotDuplicates(input: { ids: string[]; on: boolean }): void;
   undo(): Dropped;
   discard(): Dropped;
   apply(): BackupSummary;

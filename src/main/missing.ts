@@ -5,7 +5,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { FoundFile, MissingReport } from '../shared/library.ts';
-import type { Database } from './db.ts';
+import { driveMap, type Database } from './db.ts';
+import { fold } from './files.ts';
 
 interface TrackRow {
   id: string;
@@ -18,15 +19,6 @@ interface TrackRow {
 type Located = TrackRow & { file: string };
 
 const SKIP = /^(\$RECYCLE\.BIN|System Volume Information|PIONEER|node_modules|AppData|\..*)$/i;
-const fold = (s: string) => (process.platform === 'linux' ? s : s.toLowerCase());
-
-// rekordbox keeps the drive letter a library was made with and notes which letter that drive has now.
-function driveMap(db: Database) {
-  const { base, now } = db.prepare<[], { base?: string | null; now?: string | null }>(
-    'select BaseDBDrive base, CurrentDBDrive now from djmdProperty').get() ?? {};
-  const swap = (from?: string | null, to?: string | null) => (p: string) => (from && to && fold(p).startsWith(fold(from)) ? to + p.slice(from.length) : p);
-  return { toDisk: swap(base, now), toLibrary: swap(now, base) };
-}
 
 function readDir(dir: string): fs.Dirent[] {
   try {

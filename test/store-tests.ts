@@ -1,100 +1,17 @@
 // Uses a small made-up library. Never touches a real one.
-import Database from 'better-sqlite3-multiple-ciphers';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import nodeTest, { type TestContext } from 'node:test';
 import { openDb } from '../src/main/db.ts';
-import { KEY } from '../src/main/key.ts';
-import { Store } from '../src/main/store.ts';
+import { addTrack } from '../scripts/add-track.ts';
+import { compareLibraries } from '../scripts/compare-libraries.ts';
+import { setup, T0, withMusic, XML } from './made-up-library.ts';
 
 // run.js splits the tests over several processes: SHARD is "index/total".
 const [shard = 0, shards = 1] = (process.env.SHARD ?? '0/1').split('/').map(Number);
 let count = 0;
 const test = (name: string, fn: (t: TestContext) => void | Promise<void>) => { if (count++ % shards === shard) void nodeTest(name, fn); };
-
-const COMMON = `UUID text, rb_data_status integer default 0, rb_local_data_status integer default 0,
-  rb_local_deleted integer default 0, rb_local_synced integer default 0, usn integer, rb_local_usn integer,
-  created_at text not null, updated_at text not null`;
-const T0 = '2026-01-01 00:00:00.000 +00:00';
-const XML = `<?xml version="1.0" encoding="UTF-8"?>
-
-<MASTER_PLAYLIST Version="3.0.0" AutomaticSync="0">
-  <PRODUCT Name="rekordbox" Version="6.8.1" Company="Pioneer DJ"/>
-  <PLAYLISTS>
-    <NODE Id="A" ParentId="0" Attribute="1" Timestamp="1" Lib_Type="0" CheckType="0"/>
-    <NODE Id="B" ParentId="A" Attribute="0" Timestamp="1" Lib_Type="0" CheckType="0"/>
-    <NODE Id="C" ParentId="0" Attribute="0" Timestamp="1" Lib_Type="0" CheckType="0"/>
-  </PLAYLISTS>
-</MASTER_PLAYLIST>
-`;
-
-function setup(t: TestContext) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rbm-test-'));
-  const libraryDir = path.join(root, 'library');
-  fs.mkdirSync(libraryDir);
-  const file = path.join(libraryDir, 'master.db');
-  const db = new Database(file);
-  db.pragma(`cipher='sqlcipher'`);
-  db.pragma('legacy=4');
-  db.pragma(`key='${KEY}'`);
-  db.pragma('journal_mode=wal');
-  db.exec(`
-    create table djmdContent (ID text primary key, Title text, ArtistID text, AlbumID text, GenreID text, KeyID text,
-      BPM integer, Length integer, Rating integer, ColorID text, Commnt text, StockDate text, DJPlayCount integer, FolderPath text,
-      FileSize integer, rb_file_id text, ${COMMON});
-    create table djmdProperty (DBID text primary key, BaseDBDrive text, CurrentDBDrive text);
-    create table djmdCue (ID text primary key, ContentID text, Kind integer, InMsec integer, ${COMMON});
-    create table djmdArtist (ID text primary key, Name text, ${COMMON});
-    create table djmdAlbum (ID text primary key, Name text, ${COMMON});
-    create table djmdKey (ID text primary key, ScaleName text, ${COMMON});
-    create table djmdGenre (ID text primary key, Name text, ${COMMON});
-    create table djmdColor (ID text primary key, SortKey integer, Commnt text, ${COMMON});
-    create table djmdPlaylist (ID text primary key, Seq integer, Name text, ImagePath text, Attribute integer,
-      ParentID text, SmartList text, ${COMMON});
-    create table djmdSongPlaylist (ID text primary key, PlaylistID text, ContentID text, TrackNo integer, ${COMMON});
-    create table djmdMyTag (ID text primary key, Seq integer, Name text, Attribute integer, ParentID text, ${COMMON});
-    create table djmdSongMyTag (ID text primary key, MyTagID text, ContentID text, TrackNo integer, ${COMMON});
-    create table agentRegistry (registry_id text primary key, int_1 integer, created_at text, updated_at text);
-    insert into agentRegistry values ('localUpdateCount', 100, '${T0}', '${T0}');`);
-  const add = (table: string, r: Record<string, string | number>) => {
-    const v: Record<string, string | number> = { created_at: T0, updated_at: T0, ...r };
-    const k = Object.keys(v);
-    db.prepare(`insert into ${table} (${k}) values (${k.map((x) => '@' + x)})`).run(v);
-  };
-  for (let i = 1; i <= 5; i++) add('djmdContent', { ID: `${i}`, Title: `Track ${i}`, BPM: 12800, Rating: 0, ColorID: '0', Commnt: '' });
-  add('djmdContent', { ID: '9', Title: 'Synced', Rating: 0, ColorID: '0', Commnt: '', usn: 7 });
-  add('djmdGenre', { ID: '50', Name: 'House' });
-  add('djmdColor', { ID: '2', SortKey: 2, Commnt: 'Red' });
-  add('djmdPlaylist', { ID: '10', Seq: 1, Name: 'Folder', Attribute: 1, ParentID: 'root' });
-  add('djmdPlaylist', { ID: '11', Seq: 1, Name: 'Inside', Attribute: 0, ParentID: '10' });
-  add('djmdPlaylist', { ID: '12', Seq: 2, Name: 'Top', Attribute: 0, ParentID: 'root' });
-  add('djmdPlaylist', { ID: '200000', Seq: 3, Name: 'CUE Analysis Playlist', Attribute: 0, ParentID: 'root' });
-  for (let i = 1; i <= 4; i++) add('djmdSongPlaylist', { ID: `s${i}`, PlaylistID: '11', ContentID: `${i}`, TrackNo: i });
-  add('djmdMyTag', { ID: '1', Seq: 1, Name: 'Mood', Attribute: 1, ParentID: 'root', usn: 1 });
-  add('djmdMyTag', { ID: '20', Seq: 1, Name: 'Dark', Attribute: 0, ParentID: '1', usn: 2 });
-  db.close();
-  fs.writeFileSync(path.join(libraryDir, 'masterPlaylists6.xml'), XML);
-
-  const running: string[] = [];
-  const make = () => new Store({ libraryDir, dataDir: path.join(root, 'data'), runningPrograms: async () => [...running] });
-  const store = make();
-  store.open();
-  const stores = [store];
-  t.after(() => {
-    stores.forEach((s) => s.close());
-    fs.rmSync(root, { recursive: true, force: true });
-  });
-  return {
-    store, running, libraryDir, file,
-    reopen: () => { const s = make(); stores.push(s); return s; },
-    xml: () => fs.readFileSync(path.join(libraryDir, 'masterPlaylists6.xml'), 'utf8'),
-    live: (sql: string) => { const d = openDb(file); try { return d.prepare<[], Record<string, string | number | null>>(sql).all(); } finally { d.close(); } },
-    order: (id: string) => store.state().entries.filter((e) => e.playlistId === id).map((e) => e.contentId).join(''),
-    find: (name: string) => store.state().playlists.find((p) => p.name === name),
-  };
-}
 
 test('edits stay on the working copy until applied', async (t) => {
   const { store, file, live, find } = setup(t);
@@ -286,26 +203,6 @@ test('applying stops if rekordbox removed something a change needs', async (t) =
 
 /* ---- missing files ---- */
 
-// Tracks 1-4 are in "Inside" (11). Their files are in `music`, which the library knows by another drive letter.
-function withMusic(t: TestContext, files: Record<string, string>, tracks: [id: string, name: string, size: number][]) {
-  const s = setup(t);
-  const music = path.join(path.dirname(s.libraryDir), 'music').replace(/\\/g, '/');
-  for (const [name, text] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(music, name)), { recursive: true });
-    fs.writeFileSync(path.join(music, name), text);
-  }
-  const inLibrary = (name: string) => (process.platform === 'win32' ? `Q:/${music.slice(3)}/${name}` : `${music}/${name}`);
-  const sql = (fn: (d: Database.Database) => void) => { const d = openDb(s.file); try { fn(d); } finally { d.close(); } };
-  sql((d) => {
-    if (process.platform === 'win32') d.prepare('insert into djmdProperty values (?, ?, ?)').run('1', 'Q:/', music.slice(0, 3));
-    for (const [id, name, size] of tracks) {
-      d.prepare('update djmdContent set FolderPath = ?, FileSize = ? where ID = ?').run(inLibrary(name), size, id);
-    }
-  });
-  s.store.refresh();
-  return { ...s, music, inLibrary, sql };
-}
-
 test('a track whose file was moved is pointed at the new place', async (t) => {
   const { store, live, inLibrary, order } = withMusic(t, { 'a/keep.mp3': 'keep', 'a/sub/one.mp3': 'one!' },
     [['1', 'a/one.mp3', 4], ['2', 'a/keep.mp3', 4]]);
@@ -372,4 +269,110 @@ test('nothing is saved if a found file disappears before applying', async (t) =>
   const before = fs.readFileSync(file);
   await assert.rejects(store.apply(), /was not touched.*no longer at/);
   assert.deepEqual(fs.readFileSync(file), before);
+});
+
+/* ---- duplicates ---- */
+
+const DUPES: [id: string, name: string, size: number][] = [['1', 'a/one.mp3', 1], ['5', 'b/one.flac', 1], ['2', 'a/two.mp3', 1]];
+function withDuplicates(t: TestContext) {
+  const s = withMusic(t, { 'a/one.mp3': '1', 'b/one.flac': '1', 'a/two.mp3': '1' }, DUPES);
+  s.sql((d) => d.exec(`
+    update djmdContent set Title = 'Song', Length = 300, BitRate = 320, Rating = 4 where ID = '1';
+    update djmdContent set Title = 'Song', Length = 301, BitRate = 900 where ID = '5';
+    insert into djmdSongMyTag (ID, MyTagID, ContentID, created_at, updated_at) values ('m1', '20', '1', '${T0}', '${T0}');
+    insert into djmdSongPlaylist (ID, PlaylistID, ContentID, TrackNo, created_at, updated_at) values
+      ('t1', '12', '1', 1, '${T0}', '${T0}'), ('t2', '12', '5', 2, '${T0}', '${T0}'), ('t3', '12', '3', 3, '${T0}', '${T0}'),
+      ('c1', '200000', '1', 1, '${T0}', '${T0}')`));
+  s.store.refresh();
+  return s;
+}
+
+test('replacing a duplicate moves its playlists, tags and rating to the kept track, and marks it', async (t) => {
+  const { store, live, order, xml } = withDuplicates(t);
+  const { copies, versions } = store.duplicates();
+  assert.deepEqual(copies.map((g) => g.copies.map((c) => [c.id, c.format, c.lossless, c.bitrate, c.playlists, c.tags])),
+    [[['5', 'FLAC', true, 900, ['Top'], []], ['1', 'MP3', false, 320, ['Inside', 'Top'], ['Dark']]]]);
+  assert.equal(versions.length, 0);
+  store.edit('mergeTracks', { groups: [{ keepId: '5', replaceIds: ['1'] }] });
+  assert.deepEqual(store.state().pending, ['Replace a duplicate of "Song"']);
+  assert.equal(store.duplicates().copies.length, 0); // done, though the track is still there
+  store.undo();
+  assert.equal(store.duplicates().copies.length, 1);
+  store.edit('mergeTracks', { groups: [{ keepId: '5', replaceIds: ['1'] }] });
+  await store.apply();
+  assert.equal(order('11'), '5234');
+  assert.equal(order('12'), '53');
+  assert.deepEqual(live('select ContentID c from djmdSongPlaylist where PlaylistID = 200000'), [{ c: '1' }]);
+  assert.deepEqual(live('select ID i, Rating r from djmdContent where ID in (1, 5) order by ID'), [{ i: '1', r: 4 }, { i: '5', r: 4 }]);
+  assert.deepEqual(live(`select s.ContentID c, t.Name n, t.ParentID p from djmdSongMyTag s join djmdMyTag t on t.ID = s.MyTagID order by 1, 2`),
+    [{ c: '1', n: 'Dark', p: '1' }, { c: '1', n: 'Duplicate', p: '1' }, { c: '5', n: 'Dark', p: '1' }]);
+  assert.match(xml(), /Id="B"[^>]*Timestamp="\d{13}"/);
+  assert.equal(store.duplicates().copies.length, 0);
+});
+
+test('the kept track keeps its own rating, and the Duplicate tag is made once', (t) => {
+  const { store } = withDuplicates(t);
+  store.edit('setTrackField', { contentIds: ['5'], field: 'rating', value: 2 });
+  store.edit('mergeTracks', { groups: [{ keepId: '5', replaceIds: ['1'] }] });
+  store.edit('mergeTracks', { groups: [{ keepId: '5', replaceIds: ['2'] }] });
+  assert.equal(store.state().tracks.find((x) => x.id === '5')?.rating, 2);
+  assert.equal(store.state().myTags.filter((x) => x.name === 'Duplicate').length, 1);
+});
+
+test('merges that make no sense are refused', (t) => {
+  const { store, music } = withDuplicates(t);
+  const merge = (keepId: string, ...replaceIds: string[]) => () => store.edit('mergeTracks', { groups: [{ keepId, replaceIds }] });
+  assert.throws(merge('5'), /Nothing is selected/);
+  assert.throws(merge('5', '5'), /only be kept or replaced once/);
+  assert.throws(merge('5', '9'), /Cloud Library Sync/);
+  assert.throws(merge('5', 'gone'), /no longer exists/);
+  fs.rmSync(path.join(music, 'b/one.flac'));
+  assert.deepEqual(store.duplicates().copies[0]?.copies.map((c) => [c.id, c.fileMissing]), [['1', false], ['5', true]]);
+  assert.throws(merge('5', '1'), /is missing, so keep another copy/);
+  assert.equal(store.pending.length, 0);
+});
+
+test('tracks marked as not duplicates stay hidden until something new turns up', (t) => {
+  const { store, reopen, sql, inLibrary } = withDuplicates(t);
+  store.markNotDuplicates(['1', '5'], true);
+  assert.deepEqual([store.duplicates().copies.length, store.duplicates().versions.length, store.duplicates().dismissed.length], [0, 0, 1]);
+  assert.equal(store.pending.length, 0);
+  store.close();
+  const next = reopen();
+  next.open();
+  assert.equal(next.duplicates().copies.length, 0);
+  sql((d) => d.prepare(`update djmdContent set Title = 'Song', Length = 300, FolderPath = ? where ID = '4'`).run(inLibrary('a/three.mp3')));
+  next.refresh();
+  assert.equal(next.duplicates().copies[0]?.copies.length, 3);
+  next.markNotDuplicates(['1', '5'], false);
+  assert.equal(next.duplicates().dismissed.length, 0);
+});
+
+/* ---- scripts for trying things out in rekordbox ---- */
+
+test('comparing two libraries lists what was added, changed and removed, and touches neither', async (t) => {
+  const { store, libraryDir, file } = setup(t);
+  store.edit('setTrackField', { contentIds: ['1'], field: 'rating', value: 5 });
+  store.edit('removeTracks', { playlistId: '11', entryIds: ['s4'] });
+  store.edit('createTag', { name: 'Peak', categoryId: '1' });
+  const { dir } = await store.apply();
+  const before = [fs.readFileSync(file), fs.readdirSync(libraryDir), fs.readdirSync(dir)];
+  const lines = compareLibraries(dir, libraryDir).join('\n');
+  assert.match(lines, /djmdContent \["1"\]: changed\n {4}Rating: 0 -> 5/);
+  assert.match(lines, /djmdSongPlaylist \["s4"\]: removed/);
+  assert.match(lines, /djmdMyTag \["\d+"\]: added\n(.*\n)*? {4}Name = "Peak"/);
+  assert.match(lines, /agentRegistry \["localUpdateCount"\]: changed\n {4}int_1: 100 -> 103/);
+  assert.deepEqual([fs.readFileSync(file), fs.readdirSync(libraryDir), fs.readdirSync(dir)], before);
+  assert.deepEqual(compareLibraries(libraryDir, libraryDir), []);
+});
+
+test('a track added by the script is like the example, without what belongs to that song', (t) => {
+  const { store, libraryDir, music, inLibrary, live } = withMusic(t, { 'a/New Song.wav': 'sound' }, []);
+  store.close();
+  const file = path.join(music, 'a/New Song.wav');
+  const id = addTrack(libraryDir, file, 'Track 1');
+  assert.deepEqual(live(`select Title t, BPM b, Commnt c, FolderPath p, FileSize s, FileType f, rb_local_usn u from djmdContent where ID = '${id}'`),
+    [{ t: 'New Song', b: 0, c: '', p: inLibrary('a/New Song.wav'), s: 5, f: 11, u: 101 }]);
+  assert.throws(() => addTrack(libraryDir, file, 'Track 1'), /already in the library/);
+  assert.throws(() => addTrack(libraryDir, file, 'Nope'), /No tracks have/);
 });

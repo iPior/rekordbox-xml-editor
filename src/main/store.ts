@@ -4,9 +4,10 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { LibraryState, MissingReport } from '../shared/library.ts';
+import type { DuplicateReport, LibraryState, MissingReport } from '../shared/library.ts';
 import type { BackupSummary, Dropped, EditInputs, EditType } from '../shared/messages.ts';
 import { openDb, readLibrary, type Database } from './db.ts';
+import { findDuplicates } from './duplicates.ts';
 import { fail, messageOf } from './errors.ts';
 import { findMissing } from './missing.ts';
 import { buildOp, checkIntegrity, runOp, type Op } from './ops.ts';
@@ -44,6 +45,7 @@ export class Store {
   readonly backupDir: string;
   private readonly workDir: string;
   private readonly pendingFile: string;
+  private readonly notDuplicatesFile: string;
   private readonly runningPrograms: () => Promise<string[]>;
   private readonly live: string;
   private readonly base: string; // untouched copy, for undo
@@ -57,6 +59,7 @@ export class Store {
     this.workDir = path.join(dataDir, 'working-copy');
     this.backupDir = path.join(dataDir, 'backups');
     this.pendingFile = path.join(dataDir, 'pending.json');
+    this.notDuplicatesFile = path.join(dataDir, 'not-duplicates.json');
     this.runningPrograms = runningPrograms;
     this.live = path.join(libraryDir, DB);
     this.base = path.join(this.workDir, 'base.db');
@@ -110,6 +113,21 @@ export class Store {
 
   missing(): MissingReport {
     return findMissing(this.copy());
+  }
+
+  duplicates(): DuplicateReport {
+    return findDuplicates(this.copy(), this.notDuplicates());
+  }
+
+  /** Remembers that these tracks are different songs, or forgets it again. */
+  markNotDuplicates(ids: string[], on: boolean) {
+    const marks = this.notDuplicates().filter((mark) => !ids.every((id) => mark.includes(id)));
+    if (on) marks.push(ids);
+    writeFileAtomic(this.notDuplicatesFile, JSON.stringify(marks));
+  }
+
+  private notDuplicates(): string[][] {
+    return fs.existsSync(this.notDuplicatesFile) ? (JSON.parse(fs.readFileSync(this.notDuplicatesFile, 'utf8')) as string[][]) : [];
   }
 
   edit<T extends EditType>(type: T, input: EditInputs[T]) {

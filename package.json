@@ -11,7 +11,9 @@
     "dev": "electron-vite dev --watch",
     "build": "electron-vite build",
     "typecheck": "tsc && tsc -p src/renderer",
-    "test": "bun test/run.ts"
+    "test": "bun test/run.ts",
+    "compare-libraries": "bun scripts/run.ts compare-libraries.ts",
+    "add-track": "bun scripts/run.ts add-track.ts"
   },
   "dependencies": {
     "better-sqlite3-multiple-ciphers": "13.2.0"

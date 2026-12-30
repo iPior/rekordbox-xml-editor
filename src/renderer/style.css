@@ -87,6 +87,29 @@ aside .sub { color: var(--dim); margin: 2px 0 14px; overflow-wrap: anywhere; }
 .cat { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; color: var(--dim); }
 .cat button { padding: 0 7px; }
 
+.duplicates { grid-column: 2 / -1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.duplicates .bar { display: flex; align-items: center; gap: 6px; padding: 8px 12px; }
+.duplicates .bar button.on { border-color: var(--accent); }
+.duplicates .hint { margin: 0; padding: 0 12px 8px; color: var(--dim); }
+.duplicates .scroll { flex: 1; overflow: auto; border-top: 1px solid var(--line); }
+.duplicates table { width: 100%; border-collapse: collapse; }
+.duplicates th, .duplicates td { padding: 4px 10px; text-align: left; white-space: nowrap; }
+.duplicates thead th { position: sticky; top: 0; z-index: 1; background: var(--bg); color: var(--dim); font-size: 12px; font-weight: normal; }
+.duplicates .num { text-align: right; font-variant-numeric: tabular-nums; }
+.duplicates tbody { border-top: 1px solid var(--line); }
+.duplicates tbody th { padding-top: 9px; white-space: normal; }
+.duplicates tbody th > div { display: flex; align-items: center; gap: 10px; }
+.duplicates tbody th small { font-weight: normal; }
+.duplicates tbody th button { padding: 2px 8px; font-weight: normal; }
+.duplicates .choice { width: 1px; }
+.duplicates .file { max-width: 380px; }
+.duplicates .file > *, .duplicates .list { overflow: hidden; text-overflow: ellipsis; }
+.duplicates .file small { display: block; color: var(--dim); direction: rtl; text-align: left; } /* cuts off the start of a long folder */
+.duplicates .list { max-width: 220px; }
+.duplicates td select { padding: 2px 4px; }
+.duplicates tr.keep td { background: var(--select); }
+.duplicates tr.replace .file { color: var(--dim); }
+
 dialog { width: min(560px, 92vw); max-height: 84vh; padding: 18px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); }
 dialog::backdrop { background: rgb(0 0 0 / .55); }
 dialog h2 { margin: 0 0 8px; font-size: 16px; }
