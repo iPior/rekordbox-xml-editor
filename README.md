@@ -1,37 +1,43 @@
 # Rekordbox Manager
 
-Browse and edit a rekordbox 6/7 library.
+> **In progress.** There is no installer yet, so for now it runs from source. It has only been tested on Windows.
+
+A desktop app for browsing and editing a rekordbox 6/7 library.
+
+## What works so far
+
+- **Browse:** search your tracks, filter by BPM, key and rating, and sort by any column. Find possible duplicates and
+  tracks that are in no playlist.
+- **Playlists and folders:** create, rename, move and delete them. Add, remove and reorder tracks, with drag and drop.
+- **Tracks:** set the rating, color, genre and comment, on one track or many at once.
+- **My Tag:** create tags, and add them to tracks or remove them.
+- **Missing files:** find music files that were moved to another folder, and fix the playlists that use them.
+- **Safe saving:** edits wait in a list until you apply them, and can be undone until then. They are tried on a copy
+  first, and your library is backed up before anything is written. Backups can be restored from the app.
+- **Several libraries:** switch between them, including ones on external drives.
+
+## Good to know
+
+- Close rekordbox before applying changes or restoring a backup.
+- rekordbox has no official way to edit its database, so an update could break this. Edits have been checked in
+  rekordbox 7.2.4 and 7.3.0.
+- Cue points, beat grids, and items managed by Cloud Library Sync can't be edited.
+- The tags inside your music files are not changed, so "Reload Tag" in rekordbox replaces the genre and comment
+  with what is in the file.
+- Spotify tracks are listed as "Spotify track", because rekordbox 7.3 encrypts their names.
+- Pending changes and backups are kept in `Rekordbox Manager` in your user folder. Backups are never deleted
+  automatically.
+
+## Run it
+
+You need [Bun](https://bun.sh).
 
     bun install
+    bun run build
     bun start
-    bun run test   (not "bun test": the tests need Electron)
+
+For development:
+
+    bun run dev         reloads while you change the code (opens your real library, like bun start)
+    bun run test        not "bun test": the tests need Electron
     bun run typecheck
-    bun run dev    (reloads while you change the code; it opens your real library, like bun start)
-
-## How edits are saved
-
-1. The app copies the library and every edit goes to that copy. Edits are kept as a list of pending changes.
-2. **Apply to library** repeats the changes on a new copy of the current library and checks the result.
-3. If that works, it backs up `master.db` and `masterPlaylists6.xml`, then makes the changes in the real library.
-4. It compares the saved result with the test run. If they differ, it puts the backup back.
-
-Rekordbox must be closed for applying and restoring. Pending changes, working copies and backups are in
-`Rekordbox Manager` in your user folder, separately for each library. Backups are never deleted automatically.
-
-## Missing files
-
-**Missing files** lists tracks whose music file was moved, with the same file in its new folder. It needs exactly
-the same name and size, and only looks in folders that already have tracks from this library.
-
-- If no track uses the found file, the broken track is pointed at it and keeps its playlists and cue points.
-- If another track already uses it, playlists switch to that track. The broken one stays in the collection.
-
-## Limits
-
-- rekordbox has no official way to edit its database. A rekordbox update could change the format.
-  Edits have been checked in 7.2.4 and 7.3.0, using copies of two libraries.
-- rekordbox 7.3 encrypts the names of Spotify tracks, so they are listed as "Spotify track".
-- Only the rekordbox library is changed, not the tags inside the music files. "Reload Tag" in rekordbox
-  replaces genre and comment with what is in the file.
-- Items managed by Cloud Library Sync can't be edited.
-- Cue points and beat grids can't be edited.
