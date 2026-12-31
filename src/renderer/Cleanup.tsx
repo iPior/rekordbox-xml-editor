@@ -18,12 +18,16 @@ const keep = <Report,>(old: Kept<Report> | null, report: Report): Kept<Report> =
 interface Props {
   active: boolean; // stays around while another tab is open, so choices aren't lost
   lib: LibraryState;
+  open: string | null; // the track that is open in the player
+  playing: string | null; // the track that is playing right now
+  /** `same`: at the same place as the song that is open, to compare two copies. */
+  onPlay: (id: string, same: boolean) => void;
   call: Call;
   edit: Edit;
   say: (text: string, bad?: boolean) => void;
 }
 
-export function Cleanup({ active, lib, call, edit, say }: Props) {
+export function Cleanup({ active, lib, open, playing, onPlay, call, edit, say }: Props) {
   const [list, setList] = useState<List>('copies');
   const [duplicates, setDuplicates] = useState<Kept<DuplicateReport> | null>(null);
   const [missing, setMissing] = useState<Kept<MissingReport> | null>(null);
@@ -58,7 +62,7 @@ export function Cleanup({ active, lib, call, edit, say }: Props) {
     <section className="screen" aria-label="Cleanup" hidden={!active}>
       {list === 'missing'
         ? <MissingFiles key={missing?.no} report={missing?.report ?? null} lists={lists} edit={edit} say={say} />
-        : <Duplicates report={duplicates?.report ?? null} list={list} lists={lists} call={call} edit={edit} say={say} />}
+        : <Duplicates report={duplicates?.report ?? null} list={list} lists={lists} open={open} playing={playing} onPlay={onPlay} call={call} edit={edit} say={say} />}
     </section>
   );
 }

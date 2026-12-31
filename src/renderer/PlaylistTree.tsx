@@ -86,7 +86,10 @@ function Node({ playlist: p, depth, open, on, count, onOpen, onToggle, onMenu, o
     (drag, ctrl) => drag.kind === 'tracks' && (ctrl || !drag.from),
   );
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (folder && e.key === (open ? 'ArrowLeft' : 'ArrowRight')) onToggle();
+    if (folder && e.key === (open ? 'ArrowLeft' : 'ArrowRight')) {
+      e.preventDefault(); // or it would skip through the song as well
+      onToggle();
+    }
   };
   return (
     <div className="node" style={{ paddingLeft: depth * 14 }}

@@ -191,6 +191,13 @@ export class Store {
     return { ...readLibrary(this.copy()), pending: this.pending.map((op) => op.label), libraryChanged: this.libraryChanged(), filesLeft: this.removed().filter((f) => f.waiting).length };
   }
 
+  /** Where the music file of a track is on disk. Null for streaming tracks, which have none. */
+  fileOf(id: string): string | null {
+    if (!this.db) return null;
+    const file = this.db.prepare<[string], string | null>('select FolderPath from djmdContent where ID = ? and rb_local_deleted = 0').pluck().get(id);
+    return file && rootOf(file) ? driveMap(this.db).toDisk(file) : null;
+  }
+
   missing(): MissingReport {
     return findMissing(this.copy());
   }

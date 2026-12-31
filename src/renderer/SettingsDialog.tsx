@@ -1,5 +1,5 @@
 import type { LibraryChoice } from '../shared/messages.ts';
-import { COLUMN_NAMES, DEFAULTS, moveColumn, toggleColumn, type Settings } from '../shared/settings.ts';
+import { COLUMN_NAMES, DEFAULTS, moveColumn, SKIPS, STARTS, toggleColumn, type Settings } from '../shared/settings.ts';
 import { classes } from './classes.ts';
 import { Modal } from './Modal.tsx';
 
@@ -42,6 +42,18 @@ export function SettingsDialog({ open, settings, libraries, canRestore, onChange
       <div className="setting">
         <span className="dim">Backups</span>
         <button id="show-backups" className="line" disabled={!canRestore} onClick={onBackups}>Show</button>
+      </div>
+      <div className="setting">
+        <label className="dim" htmlFor="skip">Skip</label>
+        <select id="skip" value={settings.skip} onChange={(e) => onChange({ skip: +e.target.value })}>
+          {SKIPS.map((n) => <option key={n} value={n}>{`${n} seconds`}</option>)}
+        </select>
+      </div>
+      <div className="setting">
+        <label className="dim" htmlFor="start-at">Play from</label>
+        <select id="start-at" value={settings.startAt} onChange={(e) => onChange({ startAt: +e.target.value })}>
+          {STARTS.map((n) => <option key={n} value={n}>{n ? `${n}% into the song` : 'The beginning'}</option>)}
+        </select>
       </div>
       <table>
         <thead><tr><th scope="col">Columns</th><th scope="col">Compact</th><th scope="col">List</th><th scope="col">Order</th></tr></thead>

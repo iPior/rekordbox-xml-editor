@@ -1,4 +1,4 @@
-// How the window looks. Kept on this computer, separate from the library.
+// How the window looks and plays. Kept on this computer, separate from the library.
 
 export type ListView = 'compact' | 'list' | 'artwork' | 'large';
 export const VIEWS: [view: ListView, name: string][] = [['compact', 'Compact'], ['list', 'List'], ['artwork', 'Artwork'], ['large', 'Large']];
@@ -10,8 +10,13 @@ export const COLUMN_NAMES = {
 };
 export type ColumnKey = keyof typeof COLUMN_NAMES;
 
+export const SKIPS = [5, 10, 15, 30, 60]; // seconds
+export const STARTS = [0, 10, 25, 33, 50]; // percent of the song
+
 export interface Settings {
   white: boolean;
+  skip: number; // how far the skip buttons jump
+  startAt: number; // where a song starts playing
   view: ListView;
   details: boolean; // whether the panel is open
   order: ColumnKey[]; // all of them
@@ -21,6 +26,8 @@ export interface Settings {
 
 export const DEFAULTS: Settings = {
   white: false,
+  skip: 15,
+  startAt: 0,
   view: 'list',
   details: false,
   order: Object.keys(COLUMN_NAMES) as ColumnKey[],
@@ -40,6 +47,8 @@ export function parseSettings(saved: string | null): Settings {
   const order = Array.isArray(s.order) ? [...new Set(s.order as ColumnKey[])].filter((c) => DEFAULTS.order.includes(c)) : [];
   return {
     white: s.white === true,
+    skip: SKIPS.find((n) => n === s.skip) ?? DEFAULTS.skip,
+    startAt: STARTS.find((n) => n === s.startAt) ?? DEFAULTS.startAt,
     view: VIEWS.find(([v]) => v === s.view)?.[0] ?? DEFAULTS.view,
     details: s.details === true,
     order: [...order, ...DEFAULTS.order.filter((c) => !order.includes(c))],

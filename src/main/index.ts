@@ -6,6 +6,7 @@ import type { ActionName, Actions, Dropped, LibraryChoice, Reply } from '../shar
 import { readCover } from './covers.ts';
 import { fail, messageOf } from './errors.ts';
 import { configuredLibrary, defaultLibrary, hasLibrary, runningPrograms } from './locate.ts';
+import { serveSong } from './songs.ts';
 import { Store } from './store.ts';
 
 // Test runs point these at throwaway folders instead of the real library.
@@ -13,7 +14,10 @@ if (process.env.RBM_DATA_DIR) app.setPath('userData', process.env.RBM_DATA_DIR);
 // In the user's own folder, not AppData, so uninstalling an app never takes the backups with it.
 const dataRoot = process.env.RBM_DATA_DIR || path.join(app.getPath('home'), 'Rekordbox Manager');
 if (!app.requestSingleInstanceLock()) app.exit(); // two windows would fight over the working copy
-protocol.registerSchemesAsPrivileged([{ scheme: 'cover', privileges: { standard: true, secure: true } }]);
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'cover', privileges: { standard: true, secure: true } },
+  { scheme: 'song', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true } },
+]);
 nativeTheme.themeSource = 'dark'; // until the window says otherwise
 const appData = process.env.RBM_APPDATA || app.getPath('appData');
 
@@ -137,6 +141,8 @@ void app.whenReady().then(() => {
     const cover = current && await readCover(current, url);
     return cover ? new Response(cover.data, { headers: { 'content-type': cover.type, 'cache-control': 'max-age=86400' } }) : new Response(null, { status: 404 });
   });
+  // "song://track/12" is the file of track 12. Only files of tracks in the library can be asked for.
+  protocol.handle('song', (request) => serveSong(store?.fileOf(new URL(request.url).pathname.slice(1)) ?? null, request));
   const created = new BrowserWindow({
     width: 1400,
     height: 860,

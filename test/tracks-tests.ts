@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Library, Track } from '../src/shared/library.ts';
 import { fitSelection, NOTHING, pickAll, pickRow } from '../src/shared/selection.ts';
+import { loudness } from '../src/shared/loudness.ts';
 import { columnsOf, DEFAULTS, moveColumn, parseSettings, toggleColumn } from '../src/shared/settings.ts';
 import { canReorder, findPlaylists, indexTracks, listRows, NO_FILTERS, pathOf, type Filters, type Sort, type View } from '../src/shared/tracks.ts';
 
@@ -125,13 +126,21 @@ test('saved settings survive columns and views that no longer exist', () => {
   assert.deepEqual(parseSettings(null), DEFAULTS);
   assert.deepEqual(parseSettings('{oops'), DEFAULTS);
   assert.deepEqual(parseSettings('[]'), DEFAULTS);
-  const s = parseSettings(JSON.stringify({ white: true, view: 'gone', order: ['key', 'gone', 'key', 'bpm'], list: ['gone', 'bpm', 'key'], compact: [] }));
+  const s = parseSettings(JSON.stringify({ white: true, view: 'gone', order: ['key', 'gone', 'key', 'bpm'], list: ['gone', 'bpm', 'key'], compact: [], skip: 30, startAt: -5 }));
+  assert.equal(s.skip, 30);
+  assert.equal(s.startAt, DEFAULTS.startAt);
   assert.equal(s.white, true);
   assert.equal(s.view, DEFAULTS.view);
   assert.equal(new Set(s.order).size, DEFAULTS.order.length);
   assert.deepEqual(columnsOf(s, 'list'), ['key', 'bpm']);
   assert.deepEqual(columnsOf(s, 'compact'), []);
   assert.deepEqual(parseSettings(JSON.stringify(s)), s);
+});
+
+test('a waveform is as high as each part of the song is loud', () => {
+  assert.deepEqual(loudness(Float32Array.of(0, 0, 0.5, -0.5, 0.25, 0.25), 3), [0, 1, 0.5]);
+  assert.deepEqual(loudness(new Float32Array(4), 2), [0, 0]); // silence
+  assert.equal(loudness(Float32Array.of(1, 1), 8).length, 8); // shorter than the waveform
 });
 
 test('choosing columns and their order', () => {

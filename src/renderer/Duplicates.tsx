@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { choose, losesCues, mergeOf, suggest, wasReplaced, type Choice, type Choices } from '../shared/duplicates.ts';
 import type { Copy, DuplicateGroup, DuplicateReport } from '../shared/library.ts';
+import { clock } from '../shared/tracks.ts';
 import { useBusy } from './useBusy.ts';
 import type { Call, Edit } from './useLibrary.ts';
 
@@ -13,11 +14,15 @@ const HINTS: Record<DuplicateList, string> = {
 };
 
 const count = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
-const time = (s: number | null) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '');
+const time = (s: number | null) => (s ? clock(s) : '');
 const nameOf = (c: Copy) => c.file.slice(c.file.lastIndexOf('/') + 1);
 const folderOf = (c: Copy) => c.file.split('/').at(-2);
 
 interface Props {
+  open: string | null; // the track that is open in the player
+  playing: string | null; // the track that is playing right now
+  /** `same`: at the same place as the song that is open, to compare two copies. */
+  onPlay: (id: string, same: boolean) => void;
   report: DuplicateReport | null; // null: still looking
   list: DuplicateList;
   lists: ReactNode; // the buttons that switch between the lists
@@ -26,7 +31,7 @@ interface Props {
   say: (text: string, bad?: boolean) => void;
 }
 
-export function Duplicates({ report, list, lists, call, edit, say }: Props) {
+export function Duplicates({ open, playing, onPlay, report, list, lists, call, edit, say }: Props) {
   const [changed, setChanged] = useState(new Map<string, Choices>()); // group -> choices that differ from the suggestion
   const [busy, run] = useBusy();
 
@@ -73,12 +78,13 @@ export function Duplicates({ report, list, lists, call, edit, say }: Props) {
             <thead>
               <tr>
                 {list !== 'dismissed' && <th className="choice" />}
-                <th className="file">File</th><th>Folder</th><th className="fits">Format</th><th className="fits num">Bitrate</th><th className="fits num">Time</th>
+                <th className="listen" /><th className="file">File</th><th>Folder</th><th className="fits">Format</th><th className="fits num">Bitrate</th><th className="fits num">Time</th>
                 <th className="fits num">Cues</th><th className="date">Rating</th><th>My Tags</th><th className="date">Added</th><th>Playlists</th>
               </tr>
             </thead>
             {groups.map((g) => (
-              <Group key={g.key} group={g} choices={list === 'dismissed' ? null : choicesOf(g)} done={list === 'replaced'} busy={busy}
+              <Group key={g.key} group={g} choices={list === 'dismissed' ? null : choicesOf(g)} done={list === 'replaced'} busy={busy} playing={playing}
+                onPlay={(id) => onPlay(id, list === 'copies' && id !== open && g.copies.some((c) => c.id === open))}
                 onReplace={(merge, remove) => void replace([merge], remove)}
                 onChoose={(id, choice) => setChanged(new Map(changed).set(g.key, choose(g, choicesOf(g), id, choice)))}
                 onMark={(on) => mark(g, on)} />
@@ -95,12 +101,14 @@ interface GroupProps {
   choices: Choices | null; // null: marked as not duplicates
   done: boolean; // replaced before, so there is only removing left
   busy: boolean;
+  playing: string | null;
+  onPlay: (id: string) => void;
   onReplace: (merge: { keepId: string; replaceIds: string[] }, remove: boolean) => void; // only this song
   onChoose: (id: string, choice: Choice) => void;
   onMark: (on: boolean) => void;
 }
 
-function Group({ group, choices, done, busy, onReplace, onChoose, onMark }: GroupProps) {
+function Group({ group, choices, done, busy, playing, onPlay, onReplace, onChoose, onMark }: GroupProps) {
   const merge = choices && mergeOf(group, choices);
   const [first] = group.copies;
   const synced = group.copies.some((c) => c.synced);
@@ -114,7 +122,7 @@ function Group({ group, choices, done, busy, onReplace, onChoose, onMark }: Grou
   return (
     <tbody>
       <tr>
-        <th colSpan={11} scope="rowgroup">
+        <th colSpan={12} scope="rowgroup">
           <div>
             <strong>{first?.title || (first && nameOf(first))}</strong>
             <span className="dim">{first?.artist}</span>
@@ -140,6 +148,7 @@ function Group({ group, choices, done, busy, onReplace, onChoose, onMark }: Grou
               </select>
             </td>
           )}
+          <td><button aria-label={`${playing === c.id ? 'Pause' : 'Play'} ${nameOf(c)}`} disabled={c.fileMissing} onClick={() => onPlay(c.id)}>{playing === c.id ? 'Pause' : 'Play'}</button></td>
           <td title={c.file}>
             {nameOf(c)}{c.fileMissing && <span className="warning"> (file missing)</span>}
           </td>

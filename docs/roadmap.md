@@ -1,7 +1,7 @@
 # Roadmap
 
 Status: started 2026-12-30. 1 is answered: folder sync can add new files itself. 2, 3 and moving tracks between
-playlists are built, but not yet checked in rekordbox.
+playlists are built, but not yet checked in rekordbox. 8 is done.
 
 ## The rule
 
@@ -50,8 +50,8 @@ The app should feel like Windows File Explorer: minimal, compact and black and w
   playlist that is open. Holding Ctrl adds them without taking them out.
 - Starts in black. White is a setting.
 
-Built so far: the frame, Library with its four views, Cleanup without Leftover files, and Settings for the color and
-columns. The player bar comes with the audio player (8).
+Built so far: the frame, Library with its four views, the player bar, Cleanup without Leftover files, and Settings for
+the color, columns and player.
 
 Song lists have four views, like the View menu in Explorer:
 
@@ -89,10 +89,11 @@ BPM and key are blank in the inbox unless the file has them, because rekordbox h
 | 5 | "Do I already own this?" | Yes | No |
 | 6 | Leftover files | Yes | Quick check |
 | 7 | Inbox for downloads | Yes | Try it on real downloads |
-| 8 | Audio player | Yes, but no sound to check with | Listen to it |
+| 8 | Audio player | Done | Done |
 | 9 | Windows installer | Setup only | Build and try it |
 
-The numbers are for reference. The order after 3 is still open.
+The numbers are for reference. The audio player (8) came after 3, because the inbox needs it. The order
+after that is still open.
 
 A made-up demo library would let the window be worked on without rekordbox. Useful before 2.
 
@@ -221,7 +222,15 @@ a song plays, skip through it, press a key to file it, and the next one starts.
 - A bar at the bottom of the window: play, pause, a waveform to click on, and keys to skip ahead.
 - Works on any track in the app: the inbox, duplicates (to compare two copies), and the set builder.
 - Only for listening. No mixing, tempo or effects.
-- Formats: FLAC, MP3 and sometimes WAV. The window should play all three without converting them.
+- Formats: FLAC, MP3, WAV and M4A, without converting them. AIFF can't be played. There were 2 of those in the library.
+- Double-click a track or press Enter to play it. Space pauses, and the left and right arrows skip. In the Artwork and
+  Large views those arrows move between covers, so there it is Ctrl with an arrow.
+- Playing the other copy under Duplicates goes on at the same place in the song, to hear the difference.
+- The waveform is read from the file itself and not from rekordbox, so it also works for songs that aren't analyzed yet.
+  Recordings over 20 minutes get a plain line, because reading them would take too much memory.
+- A song that ends doesn't start the next one. The inbox needs that when a song is filed.
+
+Built, and tried on Windows. The inbox and set builder will use the same bar.
 
 ## Later
 

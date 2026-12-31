@@ -15,6 +15,7 @@ import { Inspector } from './Inspector.tsx';
 import { MoveTo } from './MoveTo.tsx';
 import { Notices } from './Notices.tsx';
 import { PendingDialog } from './PendingDialog.tsx';
+import { Player } from './Player.tsx';
 import { PlaylistMenu, type MenuState } from './PlaylistMenu.tsx';
 import { PlaylistTree } from './PlaylistTree.tsx';
 import { SettingsDialog } from './SettingsDialog.tsx';
@@ -22,6 +23,7 @@ import { Sync } from './Sync.tsx';
 import { Toolbar } from './Toolbar.tsx';
 import { TrackList } from './TrackList.tsx';
 import { useLibrary } from './useLibrary.ts';
+import { usePlayer } from './usePlayer.ts';
 import { useSettings } from './useSettings.ts';
 
 const ALL: View = { kind: 'all' };
@@ -34,6 +36,7 @@ const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n ==
 export function App() {
   const { lib, libraries, backups, toast, say, call, edit } = useLibrary();
   const [settings, changeSettings] = useSettings();
+  const player = usePlayer(say);
   const [screen, setScreen] = useState<Screen>('library');
   const [wantedView, setWantedView] = useState(ALL);
   const [sort, setSort] = useState<Sort>(defaultSort(ALL));
@@ -76,6 +79,23 @@ export function App() {
   const place = path.at(-1)?.name ?? '';
   const current = libraries.find((l) => l.current);
   const changes = lib?.pending.length ?? 0;
+
+  // The song that is open stops with its library, or when an edit takes it out.
+  const { stop } = player;
+  const song = (player.id && index?.byId.get(player.id)) || null;
+  const gone = !!player.id && !!index && !song;
+  useEffect(() => { if (gone) stop(); }, [gone, stop]);
+  useEffect(() => stop, [current?.dir, stop]);
+  const play = (id: string, same = false) => {
+    const { currentTime } = player.audio;
+    if (index?.byId.get(id)?.spotify) say('Spotify tracks can only be played in rekordbox.', true);
+    else player.play(id, (length) => (same ? currentTime : (length * settings.startAt) / 100));
+  };
+  const firstSelected = screen === 'library' ? tracks[0]?.id : undefined;
+  const playOrPause = () => {
+    if (song) player.toggle();
+    else if (firstSelected) play(firstSelected);
+  };
 
   const openView = (next: View) => {
     setScreen('library');
@@ -142,14 +162,23 @@ export function App() {
   };
 
   const onShortcut = useEffectEvent((e: KeyboardEvent) => {
+    if (!lib || document.querySelector('dialog[open]')) return;
     const command = e.ctrlKey || e.metaKey;
-    if (!lib || !command || document.querySelector('dialog[open]')) return;
-    if (e.key === 'f' && screen === 'library') {
+    const inside = (selector: string) => e.target instanceof Element && !!e.target.closest(selector);
+    const typing = inside('input, textarea, select');
+    if (command && e.key === 'f' && screen === 'library') {
       e.preventDefault();
       searchBox.current?.select();
     }
-    const typing = e.target instanceof Element && e.target.closest('input, textarea, select');
-    if (e.key === 'z' && !typing && lib.pending.length) void call('undo', undefined);
+    if (command && e.key === 'z' && !typing && lib.pending.length) void call('undo', undefined);
+    if (typing || e.defaultPrevented || e.altKey) return;
+    if (e.key === ' ' && !inside('button')) {
+      e.preventDefault();
+      if (!e.repeat) playOrPause();
+    } else if (song && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      player.seek(player.audio.currentTime + (e.key === 'ArrowLeft' ? -settings.skip : settings.skip));
+    }
   });
   useEffect(() => {
     const listen = (e: KeyboardEvent) => onShortcut(e);
@@ -208,7 +237,7 @@ export function App() {
           </Toolbar>
           <div className="split-view">
             <TrackList rows={rows} view={settings.view} columns={columns} sort={sort} onSort={setSort} selection={selection} onSelect={setSelection}
-              emptyText={emptyText} scrollKey={scrollKey} numbered={view.kind === 'playlist'} playlistId={editable}
+              playing={song?.id ?? null} onPlay={play} emptyText={emptyText} scrollKey={scrollKey} numbered={view.kind === 'playlist'} playlistId={editable}
               reorderable={!!editable && canReorder(view, sort, filters)} onRemove={removeSelected}
               onRate={(value) => void edit('setTrackField', { contentIds: tracks.map((t) => t.id), field: 'rating', value })}
               onReorder={(entryIds, beforeId) => { if (editable) void edit('reorderTracks', { playlistId: editable, entryIds, beforeId }); }} />
@@ -226,8 +255,10 @@ export function App() {
           </div>
         </section>
         {lib && <Sync key={`sync ${current?.dir}`} active={screen === 'sync'} lib={lib} call={call} edit={edit} say={say} />}
-        {lib && <Cleanup key={current?.dir} active={screen === 'cleanup'} lib={lib} call={call} edit={edit} say={say} />}
+        {lib && <Cleanup key={current?.dir} active={screen === 'cleanup'} lib={lib} open={song?.id ?? null} playing={player.playing ? song?.id ?? null : null}
+          onPlay={(id, same) => (id === song?.id ? player.toggle() : play(id, same))} call={call} edit={edit} say={say} />}
       </main>
+      <Player player={player} track={song} skip={settings.skip} onPlay={firstSelected ? () => play(firstSelected) : null} />
       <footer id="status">
         {lib && screen === 'library' && (
           <>

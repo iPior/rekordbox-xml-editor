@@ -7,6 +7,7 @@ import { openDb } from '../src/main/db.ts';
 import { readCover } from '../src/main/covers.ts';
 import { addTrack } from '../scripts/add-track.ts';
 import { compareLibraries } from '../scripts/compare-libraries.ts';
+import { serveSong } from '../src/main/songs.ts';
 import { readTags } from '../src/main/tags.ts';
 import { setup, T0, withMusic, XML } from './made-up-library.ts';
 
@@ -703,4 +704,25 @@ test('moved songs stay in a playlist that is kept, or that has no folder with mu
   await store.sync(folder('Other').songs.filter((s) => s.kind === 'moved').map((s) => s.file));
   assert.equal(order('11'), '1234');
   assert.equal([...order('13')].sort().join(''), '1245');
+});
+
+test('songs are read in the parts that are asked for, and only when their track is in the library', async (t) => {
+  const { store, music } = withMusic(t, { 'a.mp3': '0123456789', 'b.aiff': 'x' }, [['1', 'a.mp3', 10], ['2', 'gone.mp3', 1], ['3', 'b.aiff', 1]]);
+  const ask = (id: string, range?: string, method = 'GET') => serveSong(store.fileOf(id), new Request('http://song', { method, headers: range ? { range } : {} }));
+  assert.equal(store.fileOf('1'), `${music}/a.mp3`);
+
+  const whole = await ask('1');
+  assert.deepEqual([whole.status, whole.headers.get('content-type'), await whole.text()], [200, 'audio/mpeg', '0123456789']);
+  const rest = await ask('1', 'bytes=4-');
+  assert.deepEqual([rest.status, rest.headers.get('content-range'), await rest.text()], [206, 'bytes 4-9/10', '456789']);
+  const part = await ask('1', 'bytes=2-4');
+  assert.deepEqual([part.headers.get('content-length'), await part.text()], ['3', '234']);
+  assert.equal(await (await ask('1', 'bytes=8-99')).text(), '89');
+  assert.equal((await ask('1', 'bytes=10-')).status, 416);
+  assert.equal(await (await ask('1', undefined, 'HEAD')).text(), '');
+
+  assert.equal((await ask('2')).status, 404); // its file is gone
+  assert.equal((await ask('3')).status, 415); // can't be played
+  assert.equal((await ask('4')).status, 404); // no file
+  assert.equal((await ask('nope')).status, 404);
 });

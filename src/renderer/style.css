@@ -93,7 +93,8 @@ main { flex: 1; min-height: 0; display: flex; }
 #list { flex: 1; min-height: 0; position: relative; overflow-x: hidden; overflow-y: scroll; outline-offset: -1px; }
 #list [role=option] { position: absolute; user-select: none; }
 #list .row { left: 0; right: 0; }
-#list [role=option]:not(.on):hover { background: var(--hover); }
+#list [role=option]:not(.on, .current):hover { background: var(--hover); }
+#list .on { background: var(--fg); }
 #list .drop { box-shadow: inset 0 1px var(--fg); }
 .tile { display: flex; gap: 8px; padding: 6px; }
 .tile .cover { width: 40px; }
@@ -101,6 +102,15 @@ main { flex: 1; min-height: 0; display: flex; }
 .large .tile .cover { width: 100%; }
 .lines { min-width: 0; }
 .lines > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#player { flex: none; display: flex; align-items: center; gap: 10px; height: 54px; padding: 0 10px; border-top: 1px solid var(--line); }
+#player .cover { width: 40px; }
+#player .lines { width: 200px; }
+#player .group button { width: 52px; padding: 0; }
+#player > .num { width: 34px; }
+#waveform { flex: 1; min-width: 0; position: relative; height: 40px; cursor: pointer; touch-action: none; }
+#waveform[aria-disabled=true] { cursor: default; }
+#waveform svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: var(--dim); opacity: .55; }
+#waveform svg.played { fill: var(--fg); opacity: 1; }
 .cover { flex: none; display: block; aspect-ratio: 1; border: 1px solid var(--line); overflow: hidden; }
 .cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .dot { display: inline-block; width: 9px; height: 9px; vertical-align: middle; }
@@ -128,9 +138,11 @@ table { width: 100%; border-collapse: separate; border-spacing: 0; }
 th, td { padding: 0 8px; font-weight: 400; text-align: left; white-space: nowrap; }
 /* Always shows every column, and scrolls sideways in a small window. The buttons stay in view. */
 .duplicates { container-type: inline-size; }
-.duplicates table { table-layout: fixed; min-width: 1000px; }
+.duplicates table { table-layout: fixed; min-width: 1072px; }
 .duplicates thead .choice { width: 100px; }
 .duplicates thead .file { width: 26%; }
+.duplicates thead .listen { width: 72px; }
+.duplicates td button { height: 22px; }
 .duplicates thead .fits { width: 60px; }
 .duplicates thead .date { width: 86px; }
 .duplicates td { height: 26px; overflow: hidden; text-overflow: ellipsis; }
@@ -184,5 +196,5 @@ dialog .primary { border-color: var(--fg); }
 #menu { position: fixed; z-index: 5; min-width: 170px; border: 1px solid var(--fg); background: var(--bg); }
 #menu button { display: block; width: 100%; text-align: left; }
 #menu button:focus { background: var(--hover); outline: none; }
-#toast { position: fixed; z-index: 9; bottom: 34px; left: 50%; transform: translateX(-50%); max-width: 80vw; padding: 7px 14px; border: 1px solid var(--fg); background: var(--bg); }
+#toast { position: fixed; z-index: 9; bottom: 88px; left: 50%; transform: translateX(-50%); max-width: 80vw; padding: 7px 14px; border: 1px solid var(--fg); background: var(--bg); }
 #toast.bad { font-weight: 600; }

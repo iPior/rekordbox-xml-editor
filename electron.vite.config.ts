@@ -7,7 +7,7 @@ const devAccess: Plugin = {
   name: 'dev-access',
   apply: 'serve',
   transformIndexHtml: (html) => html
-    .replace("default-src 'none';", "default-src 'none'; connect-src 'self' ws:;")
+    .replace('connect-src song:', "connect-src song: 'self' ws:")
     .replace("script-src 'self'", "script-src 'self' 'unsafe-inline'"),
 };
 

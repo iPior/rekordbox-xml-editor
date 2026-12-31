@@ -12,6 +12,9 @@ const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: tr
 
 export const titleOf = (t: Track) => t.title || (t.spotify ? 'Spotify track' : '');
 
+/** 75 -> "1:15" */
+export const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+
 export interface ListedTrack extends Track {
   tags: string; // names, for showing
   text: string; // what searching looks through

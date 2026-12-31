@@ -1,14 +1,14 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { pickAll, pickRow, type Selection } from '../shared/selection.ts';
 import { COLUMN_NAMES, type ColumnKey, type ListView } from '../shared/settings.ts';
-import { titleOf, type ListedTrack, type Row, type Sort, type SortKey } from '../shared/tracks.ts';
+import { clock, titleOf, type ListedTrack, type Row, type Sort, type SortKey } from '../shared/tracks.ts';
 import { classes } from './classes.ts';
 import { Cover } from './Cover.tsx';
 import { Dot } from './Dot.tsx';
 import { dragSource, useDropTarget, type Drag, type TrackDrag } from './drag.ts';
 
 const EXTRA = 8; // rows drawn above and below what is visible
-const time = (s: number | null) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '');
+const time = (s: number | null) => (s ? clock(s) : '');
 
 type Column = 'no' | 'title' | ColumnKey;
 const LOOKS: Record<Column, { width: string; className?: string; show: (t: ListedTrack) => ReactNode }> = {
@@ -45,6 +45,8 @@ interface Props {
   onSort: (sort: Sort) => void;
   selection: Selection;
   onSelect: (selection: Selection) => void;
+  playing: string | null; // the track that is open in the player
+  onPlay: (id: string) => void;
   emptyText: string;
   /** Changing this scrolls back to the top. */
   scrollKey: number;
@@ -95,7 +97,7 @@ export function TrackList(props: Props) {
     const page = Math.max(1, Math.floor(el.clientHeight / layout.height) - 1) * perRow;
     const steps: Record<string, number> = {
       ArrowDown: perRow, ArrowUp: -perRow, PageDown: page, PageUp: -page, Home: -Infinity, End: Infinity,
-      ...(!inTable && { ArrowRight: 1, ArrowLeft: -1 }),
+      ...(!inTable && !e.ctrlKey && { ArrowRight: 1, ArrowLeft: -1 }), // with Ctrl they skip through the song
     };
     const step = steps[e.key];
     if (step) {
@@ -105,6 +107,9 @@ export function TrackList(props: Props) {
       if (y < el.scrollTop) el.scrollTop = y;
       else if (y + layout.height > el.scrollTop + el.clientHeight) el.scrollTop = y + layout.height - el.clientHeight;
       onSelect(pickRow(selection, rows, i, { shiftKey: e.shiftKey }));
+    } else if (e.key === 'Enter') {
+      const row = selection.keys.size ? rows[selection.cursor] : undefined;
+      if (row) props.onPlay(row.t.id);
     } else if ((e.ctrlKey || e.metaKey) && e.key === 'a') {
       e.preventDefault();
       onSelect(pickAll(selection, rows));
@@ -141,8 +146,8 @@ export function TrackList(props: Props) {
         <div id="spacer" style={{ height: lines * layout.height }}>
           {!rows.length && <div className="empty">{props.emptyText}</div>}
           {rows.slice(first, last).map((row, n) => (
-            <Item key={row.key} name={titleOf(row.t)} className={inTable ? 'row' : 'tile'} style={place(first + n)} on={selection.keys.has(row.key)}
-              onPick={(e) => pick(first + n, e)} drag={() => dragged(row)}
+            <Item key={row.key} name={titleOf(row.t)} className={classes(inTable ? 'row' : 'tile', row.t.id === props.playing && 'current')} style={place(first + n)} on={selection.keys.has(row.key)}
+              onPick={(e) => pick(first + n, e)} onPlay={() => props.onPlay(row.t.id)} drag={() => dragged(row)}
               accepts={(drag) => reorderable && drag.kind === 'tracks' && !!drag.from && !drag.from.entryIds.includes(row.key)}
               onDrop={(drag) => { if (drag.kind === 'tracks' && drag.from) props.onReorder(drag.from.entryIds, row.key); }}>
               {inTable ? columns.map((c) => {
@@ -171,13 +176,14 @@ interface ItemProps {
   style: CSSProperties;
   on: boolean;
   onPick: (e: MouseEvent) => void;
+  onPlay: () => void;
   drag: () => TrackDrag;
   accepts: (drag: Drag) => boolean;
   onDrop: (drag: Drag) => void;
   children: ReactNode;
 }
 
-function Item({ name, className, style, on, onPick, drag, accepts, onDrop, children }: ItemProps) {
+function Item({ name, className, style, on, onPick, onPlay, drag, accepts, onDrop, children }: ItemProps) {
   const pickOnClick = useRef(false);
   const drop = useDropTarget(accepts, onDrop);
   const label = () => { const { ids } = drag(); return ids.length === 1 ? name : `${ids.length} tracks`; };
@@ -190,6 +196,7 @@ function Item({ name, className, style, on, onPick, drag, accepts, onDrop, child
         if (!pickOnClick.current) onPick(e);
       }}
       onClick={(e) => { if (pickOnClick.current) onPick(e); }}
+      onDoubleClick={onPlay}
       {...dragSource(drag, label, 'copyMove')} {...drop.handlers}>
       {children}
     </div>
