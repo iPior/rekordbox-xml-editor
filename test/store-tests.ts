@@ -827,7 +827,8 @@ test('a new subgenre gets a folder and a playlist, and more songs can follow bef
   for (const name of ['', 'a/b', 'what?', 'dot.', 'CON', '_Removed']) {
     assert.throws(() => store.fileSongs([`${inbox}/Album/two.flac`], { parent: '', name }), /can't be the name/);
   }
-  assert.throws(() => store.fileSongs([`${inbox}/Album/two.flac`], { parent: '', name: 'inside' }), /already is a folder/);
+  const taken = process.platform === 'linux' ? 'Inside' : 'inside'; // only Linux tells capitals apart in folder names
+  assert.throws(() => store.fileSongs([`${inbox}/Album/two.flac`], { parent: '', name: taken }), /already is a folder/);
   assert.throws(() => store.fileSongs([`${inbox}/Album/two.flac`], { playlistId: '12' }), /No folder goes with/);
   assert.throws(() => store.fileSongs([at('Inside/a.mp3')], { playlistId: '13' }), /no longer in the list/);
 });
