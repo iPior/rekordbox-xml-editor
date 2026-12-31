@@ -86,6 +86,15 @@ const actions: { [A in ActionName]: (...input: Parameters<Actions[A]>) => Return
     if (!pick.canceled && pick.filePaths[0]) from.setMusicFolder(pick.filePaths[0]);
   },
   sync: ({ files }) => opened().sync(files),
+  inbox: () => opened().inbox(),
+  chooseInbox: async () => {
+    if (!win) return;
+    const from = opened();
+    const pick = await dialog.showOpenDialog(win, { title: 'Choose the folder your downloads go in', properties: ['openDirectory'] });
+    if (!pick.canceled && pick.filePaths[0]) from.setInbox(pick.filePaths[0]);
+  },
+  fileSongs: ({ files, to }) => opened().fileSongs(files, to),
+  removeFromInbox: ({ files }) => opened().removeFromInbox(files),
   undo: () => opened().undo(),
   discard: () => opened().discard(),
   apply: () => opened().apply(),
@@ -141,8 +150,12 @@ void app.whenReady().then(() => {
     const cover = current && await readCover(current, url);
     return cover ? new Response(cover.data, { headers: { 'content-type': cover.type, 'cache-control': 'max-age=86400' } }) : new Response(null, { status: 404 });
   });
-  // "song://track/12" is the file of track 12. Only files of tracks in the library can be asked for.
-  protocol.handle('song', (request) => serveSong(store?.fileOf(new URL(request.url).pathname.slice(1)) ?? null, request));
+  // "song://track/12" is the file of track 12. Only files of tracks in the library and in the inbox can be asked for.
+  protocol.handle('song', (request) => {
+    const { host, pathname } = new URL(request.url);
+    const id = decodeURIComponent(pathname.slice(1));
+    return serveSong((host === 'inbox' ? store?.inboxSong(id) : store?.fileOf(id)) ?? null, request);
+  });
   const created = new BrowserWindow({
     width: 1400,
     height: 860,

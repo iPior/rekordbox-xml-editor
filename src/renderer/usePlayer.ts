@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { inboxFile } from '../shared/library.ts';
 
-export const songUrl = (id: string) => `song://track/${encodeURIComponent(id)}`;
+export function songUrl(id: string) {
+  const file = inboxFile(id);
+  return file ? `song://inbox/${encodeURIComponent(file)}` : `song://track/${encodeURIComponent(id)}`;
+}
 
 const PROBLEMS: Record<number, string> = {
   404: 'The file of this song was not found. Is its drive connected?',

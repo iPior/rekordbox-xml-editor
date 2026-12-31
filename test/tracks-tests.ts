@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Library, Track } from '../src/shared/library.ts';
-import { fitSelection, NOTHING, pickAll, pickRow } from '../src/shared/selection.ts';
+import { fitSelection, NOTHING, pickAll, pickRow, selectAfter } from '../src/shared/selection.ts';
+import { numberKeys, warningOf } from '../src/shared/inbox.ts';
 import { loudness } from '../src/shared/loudness.ts';
 import { columnsOf, DEFAULTS, moveColumn, parseSettings, toggleColumn } from '../src/shared/settings.ts';
 import { canReorder, findPlaylists, indexTracks, listRows, NO_FILTERS, pathOf, type Filters, type Sort, type View } from '../src/shared/tracks.ts';
@@ -141,6 +142,33 @@ test('a waveform is as high as each part of the song is loud', () => {
   assert.deepEqual(loudness(Float32Array.of(0, 0, 0.5, -0.5, 0.25, 0.25), 3), [0, 1, 0.5]);
   assert.deepEqual(loudness(new Float32Array(4), 2), [0, 0]); // silence
   assert.equal(loudness(Float32Array.of(1, 1), 8).length, 8); // shorter than the waveform
+});
+
+test('after taking rows out, the next one is selected', () => {
+  const rows = ['a', 'b', 'c', 'd'].map((key) => ({ key }));
+  const after = (...gone: string[]) => { const { selection, row } = selectAfter(rows, new Set(gone)); return [row?.key, selection.cursor]; };
+  assert.deepEqual(after('b'), ['c', 1]);
+  assert.deepEqual(after('a', 'c'), ['b', 0]);
+  assert.deepEqual(after('c', 'd'), ['b', 1]); // nothing after it
+  assert.deepEqual(after('a', 'b', 'c', 'd'), [undefined, 0]);
+});
+
+test('number keys go to the most used folders, and stay the same while sorting', () => {
+  const places = [['x', 5], ['y', 90], ['z', 20]].map(([playlistId, files]) => ({ dir: String(playlistId), playlistId: String(playlistId), files: Number(files) }));
+  assert.deepEqual(numberKeys(places, [], {}), ['y', 'z', 'x']);
+  assert.deepEqual(numberKeys(places, [], { x: 3 }), ['x', 'y', 'z']);
+  assert.deepEqual(numberKeys(places, ['z', 'gone', 'y'], { x: 3 }), ['z', 'y', 'x']);
+  assert.equal(numberKeys(Array.from({ length: 20 }, (_, i) => ({ dir: '', playlistId: `${i}`, files: 0 })), [], {}).length, 9);
+});
+
+test('the inbox says whether a song is there already', () => {
+  const match = (inbox: boolean, playlists: string[] = []) => ({ id: '1', name: 'a.mp3', format: 'MP3', length: 1, inbox, playlists });
+  const song = { file: 'x', name: 'x', dir: '', contentId: null, format: 'MP3', title: '', artist: '', album: '', genre: '', comment: '', bpm: 0, key: '', length: 0, copies: [], versions: [] };
+  assert.equal(warningOf(song), '');
+  assert.equal(warningOf({ ...song, copies: [match(true), match(false, ['House', 'Groovy', 'Gig'])] }), 'Yes, in House, Groovy and 1 more');
+  assert.equal(warningOf({ ...song, copies: [match(false)] }), 'Yes, in no playlist');
+  assert.equal(warningOf({ ...song, copies: [match(true)], versions: [match(false)] }), 'No, but twice in the inbox');
+  assert.equal(warningOf({ ...song, versions: [match(false)] }), 'Another version');
 });
 
 test('choosing columns and their order', () => {

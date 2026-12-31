@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { pickAll, pickRow, type Selection } from '../shared/selection.ts';
 import { COLUMN_NAMES, type ColumnKey, type ListView } from '../shared/settings.ts';
 import { clock, titleOf, type ListedTrack, type Row, type Sort, type SortKey } from '../shared/tracks.ts';
@@ -10,7 +10,9 @@ import { dragSource, useDropTarget, type Drag, type TrackDrag } from './drag.ts'
 const EXTRA = 8; // rows drawn above and below what is visible
 const time = (s: number | null) => (s ? clock(s) : '');
 
-type Column = 'no' | 'title' | ColumnKey;
+/** `match`: whether a song in the inbox is in the library already. */
+export type ListColumn = ColumnKey | 'match';
+type Column = 'no' | 'title' | ListColumn;
 const LOOKS: Record<Column, { width: string; className?: string; show: (t: ListedTrack) => ReactNode }> = {
   no: { width: '34px', className: 'num dim', show: () => null },
   title: { width: 'minmax(120px, 34fr)', show: titleOf },
@@ -26,8 +28,9 @@ const LOOKS: Record<Column, { width: string; className?: string; show: (t: Liste
   color: { width: '38px', show: (t) => <Dot color={t.color} /> },
   added: { width: '74px', className: 'dim', show: (t) => t.added?.slice(0, 10) },
   format: { width: '48px', className: 'dim', show: (t) => t.format },
+  match: { width: 'minmax(0, 24fr)', show: (t) => t.match },
 };
-const nameOf = (column: SortKey) => (column === 'no' ? '#' : column === 'title' ? 'Title' : COLUMN_NAMES[column]);
+const nameOf = (column: SortKey) => (column === 'no' ? '#' : column === 'title' ? 'Title' : column === 'match' ? 'In your library' : COLUMN_NAMES[column]);
 
 /** How many fit next to each other in each view, and how high a row is. */
 function layoutOf(view: ListView, width: number): { perRow: number; height: number } {
@@ -40,7 +43,8 @@ function layoutOf(view: ListView, width: number): { perRow: number; height: numb
 interface Props {
   rows: Row[];
   view: ListView;
-  columns: ColumnKey[]; // for Compact and List
+  columns: ListColumn[]; // for Compact and List
+  list: RefObject<HTMLDivElement | null>;
   sort: Sort;
   onSort: (sort: Sort) => void;
   selection: Selection;
@@ -53,14 +57,14 @@ interface Props {
   numbered: boolean; // shows each track's place in the playlist
   playlistId: string | null; // the open playlist, if tracks can be taken out of it
   reorderable: boolean;
-  onReorder: (entryIds: string[], beforeId: string) => void;
-  onRate: (rating: number) => void;
-  onRemove: () => void;
+  onReorder?: (entryIds: string[], beforeId: string) => void;
+  onDigit: (n: number) => void; // a number key was pressed
+  onLetter?: () => void; // before the letter is typed
+  onRemove?: () => void;
 }
 
 export function TrackList(props: Props) {
-  const { rows, view, sort, selection, onSelect, scrollKey, playlistId, reorderable } = props;
-  const list = useRef<HTMLDivElement>(null);
+  const { rows, view, sort, selection, onSelect, list, scrollKey, playlistId, reorderable } = props;
   const [scrolled, setScrolled] = useState(0);
   const [{ width, height }, setSize] = useState({ width: 0, height: 0 });
 
@@ -72,11 +76,11 @@ export function TrackList(props: Props) {
     const watch = new ResizeObserver(measure);
     watch.observe(el);
     return () => watch.disconnect();
-  }, []);
+  }, [list]);
   useLayoutEffect(() => {
     if (list.current) list.current.scrollTop = 0;
     setScrolled(0);
-  }, [scrollKey, view]);
+  }, [list, scrollKey, view]);
 
   const inTable = view === 'compact' || view === 'list';
   const columns: Column[] = [...(props.numbered ? ['no' as const] : []), 'title', ...props.columns];
@@ -113,8 +117,9 @@ export function TrackList(props: Props) {
     } else if ((e.ctrlKey || e.metaKey) && e.key === 'a') {
       e.preventDefault();
       onSelect(pickAll(selection, rows));
-    } else if (/^[0-5]$/.test(e.key) && selection.keys.size && !e.ctrlKey && !e.altKey) props.onRate(+e.key);
-    else if (e.key === 'Delete' && playlistId && selection.keys.size) props.onRemove();
+    } else if (/^\d$/.test(e.key) && selection.keys.size && !e.ctrlKey && !e.altKey) props.onDigit(+e.key);
+    else if (/^\p{L}$/u.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) props.onLetter?.();
+    else if (e.key === 'Delete' && selection.keys.size) props.onRemove?.();
   };
 
   const dragged = (row: Row): TrackDrag => {
@@ -129,7 +134,7 @@ export function TrackList(props: Props) {
   return (
     <div className={classes('songs', view)} style={{ '--cols': columns.map((c) => LOOKS[c].width).join(' ') } as CSSProperties}>
       {inTable && (
-        <div id="head" className="row">
+        <div className="head row">
           {columns.map((key) => {
             const on = sort.key === key;
             return (
@@ -141,15 +146,15 @@ export function TrackList(props: Props) {
           })}
         </div>
       )}
-      <div id="list" ref={list} tabIndex={0} role="listbox" aria-multiselectable="true" aria-label="Tracks"
+      <div className="list" ref={list} tabIndex={0} role="listbox" aria-multiselectable="true" aria-label="Tracks"
         onKeyDown={onKeyDown} onScroll={(e) => setScrolled(e.currentTarget.scrollTop)}>
-        <div id="spacer" style={{ height: lines * layout.height }}>
+        <div style={{ height: lines * layout.height }}>
           {!rows.length && <div className="empty">{props.emptyText}</div>}
           {rows.slice(first, last).map((row, n) => (
             <Item key={row.key} name={titleOf(row.t)} className={classes(inTable ? 'row' : 'tile', row.t.id === props.playing && 'current')} style={place(first + n)} on={selection.keys.has(row.key)}
               onPick={(e) => pick(first + n, e)} onPlay={() => props.onPlay(row.t.id)} drag={() => dragged(row)}
               accepts={(drag) => reorderable && drag.kind === 'tracks' && !!drag.from && !drag.from.entryIds.includes(row.key)}
-              onDrop={(drag) => { if (drag.kind === 'tracks' && drag.from) props.onReorder(drag.from.entryIds, row.key); }}>
+              onDrop={(drag) => { if (drag.kind === 'tracks' && drag.from) props.onReorder?.(drag.from.entryIds, row.key); }}>
               {inTable ? columns.map((c) => {
                 const shown = c === 'no' ? row.no : LOOKS[c].show(row.t);
                 return <span key={c} className={LOOKS[c].className} title={typeof shown === 'string' ? shown : undefined}>{shown}</span>;

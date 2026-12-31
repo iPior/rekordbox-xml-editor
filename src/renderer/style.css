@@ -71,7 +71,7 @@ main { flex: 1; min-height: 0; display: flex; }
 .screen { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 #status { flex: none; display: flex; align-items: center; gap: 18px; height: 24px; padding: 0 10px; border-top: 1px solid var(--line); color: var(--dim); white-space: nowrap; overflow: hidden; }
 
-#move-to { width: 170px; }
+.move input { width: 170px; }
 .move { position: relative; }
 .popup { position: absolute; z-index: 5; top: 24px; left: 0; width: 260px; display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--fg); }
 .popup button { overflow: hidden; text-align: left; text-overflow: ellipsis; }
@@ -85,17 +85,18 @@ main { flex: 1; min-height: 0; display: flex; }
 .row { display: grid; grid-template-columns: var(--cols); align-items: center; column-gap: 12px; padding: 0 10px; }
 .row > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
-#head { flex: none; height: 25px; padding-right: 22px; border-bottom: 1px solid var(--line); } /* lines up with the list and its scrollbar */
-#head button { padding: 0; border: 0; color: var(--dim); text-align: left; }
-#head button.num { text-align: right; }
-#head button.sorted { color: var(--fg); }
-#head button:hover { background: none; color: var(--fg); }
-#list { flex: 1; min-height: 0; position: relative; overflow-x: hidden; overflow-y: scroll; outline-offset: -1px; }
-#list [role=option] { position: absolute; user-select: none; }
-#list .row { left: 0; right: 0; }
-#list [role=option]:not(.on, .current):hover { background: var(--hover); }
-#list .on { background: var(--fg); }
-#list .drop { box-shadow: inset 0 1px var(--fg); }
+/* .songs keeps these stronger than the rules for all buttons. */
+.songs .head { flex: none; height: 25px; padding-right: 22px; border-bottom: 1px solid var(--line); } /* lines up with the list and its scrollbar */
+.songs .head button { padding: 0; border: 0; color: var(--dim); text-align: left; }
+.songs .head button.num { text-align: right; }
+.songs .head button.sorted { color: var(--fg); }
+.songs .head button:hover { background: none; color: var(--fg); }
+.songs .list { flex: 1; min-height: 0; position: relative; overflow-x: hidden; overflow-y: scroll; outline-offset: -1px; }
+.songs .list [role=option] { position: absolute; user-select: none; }
+.songs .list .row { left: 0; right: 0; }
+.songs .list [role=option]:not(.on, .current):hover { background: var(--hover); }
+.songs .list .on { background: var(--fg); }
+.songs .list .drop { box-shadow: inset 0 1px var(--fg); }
 .tile { display: flex; gap: 8px; padding: 6px; }
 .tile .cover { width: 40px; }
 .large .tile { flex-direction: column; gap: 4px; }
@@ -171,6 +172,13 @@ th, td { padding: 0 8px; font-weight: 400; text-align: left; white-space: nowrap
 .folder select { flex: none; width: 260px; }
 .song { padding-left: 22px; }
 .song .dim { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#matches { flex: none; max-height: 110px; overflow: auto; list-style: none; margin: 0; padding: 4px 10px; border-top: 1px solid var(--line); }
+#matches li { display: flex; align-items: center; gap: 12px; white-space: nowrap; }
+#matches button { width: 52px; padding: 0; }
+#matches .kind { width: 100px; }
+#matches .name { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+#matches .dim { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.leaving .group { flex: none; }
 small { display: block; font-size: 12px; color: var(--dim); }
 small.warning { color: inherit; }
 

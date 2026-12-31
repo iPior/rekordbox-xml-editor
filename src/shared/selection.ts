@@ -33,6 +33,15 @@ export function pickRow(s: Selection, rows: Rows, i: number, { shiftKey, ctrlKey
 
 export const pickAll = (s: Selection, rows: Rows): Selection => ({ ...s, keys: new Set(rows.map((r) => r.key)) });
 
+/** What to select once some rows are taken out: the one after them, or else the last one. */
+export function selectAfter<R extends { key: string }>(rows: readonly R[], gone: ReadonlySet<string>): { selection: Selection; row?: R } {
+  const start = rows.findIndex((r) => gone.has(r.key));
+  const row = rows.slice(start).find((r) => !gone.has(r.key)) ?? rows.findLast((r) => !gone.has(r.key));
+  if (!row) return { selection: NOTHING };
+  const at = rows.filter((r) => !gone.has(r.key)).indexOf(row);
+  return { selection: { keys: new Set([row.key]), anchor: at, cursor: at }, row };
+}
+
 /** Drops what is no longer in the list. Returns the same object if everything still fits. */
 export function fitSelection(s: Selection, rows: Rows): Selection {
   const present = new Set(rows.map((r) => r.key));

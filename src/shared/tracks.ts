@@ -18,6 +18,7 @@ export const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(
 export interface ListedTrack extends Track {
   tags: string; // names, for showing
   text: string; // what searching looks through
+  match?: string; // in the inbox: whether it is in the library already
 }
 
 export interface TrackIndex {
@@ -29,7 +30,7 @@ export interface TrackIndex {
 /** A folder shows every track of the playlists inside it, once. */
 export type View = { kind: 'all' | 'loose' } | { kind: 'playlist' | 'folder'; id: string };
 
-export type SortKey = 'no' | 'title' | ColumnKey;
+export type SortKey = 'no' | 'title' | 'match' | ColumnKey;
 export interface Sort {
   key: SortKey;
   dir: 1 | -1;
@@ -121,6 +122,8 @@ function compare(a: Row, b: Row, { key, dir }: Sort): number {
   return n * dir || a.no - b.no;
 }
 
+export const sortRows = (rows: Row[], sort: Sort) => rows.sort((a, b) => compare(a, b, sort));
+
 export function listRows(lib: Library, { tracks, byId }: TrackIndex, view: View, filters: Filters, sort: Sort): Row[] {
   let rows: Row[];
   if (view.kind === 'playlist') {
@@ -139,9 +142,8 @@ export function listRows(lib: Library, { tracks, byId }: TrackIndex, view: View,
   const words = filters.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const min = +filters.bpmMin || 0;
   const max = +filters.bpmMax || Infinity;
-  return rows
+  return sortRows(rows
     .filter(({ t }) => words.every((w) => t.text.includes(w))
       && ((!min && max === Infinity) || ((t.bpm ?? 0) >= min && (t.bpm ?? 0) <= max))
-      && (!filters.key || t.key === filters.key) && (t.rating ?? 0) >= filters.rating)
-    .sort((a, b) => compare(a, b, sort));
+      && (!filters.key || t.key === filters.key) && (t.rating ?? 0) >= filters.rating), sort);
 }

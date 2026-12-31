@@ -1,7 +1,7 @@
 # Roadmap
 
 Status: started 2026-12-30. 1 is answered: folder sync can add new files itself. 2, 3 and moving tracks between
-playlists are built, but not yet checked in rekordbox. 8 is done.
+playlists are built, but not yet checked in rekordbox. 7 and 8 are done.
 
 ## The rule
 
@@ -28,8 +28,8 @@ from the same songs, without downloading them again.
 - The app is open source, and features are picked by what I need. A Windows installer matters more than Mac support.
 - Every file on F is in exactly one subgenre folder. Tags are optional, for songs that fit more than one.
 - Different versions of a song (Original, Extended) are not duplicates. They are shown separately, to decide by hand.
-- The app never deletes music files. It only moves the files of removed duplicates to a `_Removed` folder next to the
-  music folder, to be emptied by hand.
+- The app never deletes music files. It moves the files of removed duplicates and unwanted downloads to a
+  `_Removed` folder next to the music folder, to be emptied by hand, and other songs from the inbox to the folder they are filed in.
 - A song's subgenre is the folder it is in. Filing a song does not change its genre in rekordbox.
 - Everything waits in the list of changes until it is applied, including moving files on F. Undo works the same
   everywhere. Songs stay in the inbox folder until then.
@@ -50,7 +50,7 @@ The app should feel like Windows File Explorer: minimal, compact and black and w
   playlist that is open. Holding Ctrl adds them without taking them out.
 - Starts in black. White is a setting.
 
-Built so far: the frame, Library with its four views, the player bar, Cleanup without Leftover files, and Settings for
+Built so far: the frame, Library with its four views, Inbox, the player bar, Cleanup without Leftover files, and Settings for
 the color, columns and player.
 
 Song lists have four views, like the View menu in Explorer:
@@ -88,12 +88,12 @@ BPM and key are blank in the inbox unless the file has them, because rekordbox h
 | 4 | Set builder | Yes | Quick check |
 | 5 | "Do I already own this?" | Yes | No |
 | 6 | Leftover files | Yes | Quick check |
-| 7 | Inbox for downloads | Yes | Try it on real downloads |
+| 7 | Inbox for downloads | Done, except renaming and merging subgenres | Done |
 | 8 | Audio player | Done | Done |
 | 9 | Windows installer | Setup only | Build and try it |
 
-The numbers are for reference. The audio player (8) came after 3, because the inbox needs it. The order
-after that is still open.
+The numbers are for reference. The audio player (8) and the inbox (7) came after 3. The order after that is
+still open.
 
 A made-up demo library would let the window be worked on without rekordbox. Useful before 2.
 
@@ -203,19 +203,28 @@ without a file. Folder sync needs the same list to know which files are new.
 
 The aim is for the app to become the main place to sort music, instead of Explorer and then rekordbox.
 
-- New downloads go into one folder, such as `F:\Music\_Inbox`. Sync ignores that folder.
-- The app lists each song and warns if it is already in the library, or is another version of one that is.
-- Pick a subgenre, and the app moves the file into that folder. Folder sync puts it in the matching playlist.
-- This is the first feature that moves music files, so each move needs an undo, and must never overwrite a file.
+- New downloads go into one folder, picked in the Inbox tab, with the folders inside it. It can be in the music folder or
+  on another drive. Sync ignores it. It can't be a folder that already goes with a playlist.
+- A song plays, skip through it, press a key to file it, and the next one starts.
+- Subgenres are the folders that go with a playlist, the same links that Sync uses. There were 44 on 2026-12-30. Typing
+  finds one, the nine most used have number keys, and songs can be dragged onto a playlist too.
+- The number keys stay the same while the app is open. The next time, the most used ones come first.
+- Several songs can be filed together.
+- Typing a new name offers to make it a subgenre, which makes the folder and the playlist.
+- Each song says if it is already in the library, or is another version of one that is. Both can be played to compare them.
+- Filing is a change like any other. The song shows in its playlist right away, but the file stays in the inbox until the
+  changes are applied. Undo puts it back in the list.
+- Songs that aren't wanted are removed with the Delete key or a button. Their files move to `_Removed` when the changes are
+  applied. A song that rekordbox already has as a track can't be removed here, because it would lose its file.
+- When applying, all files move or none do, right before the library is written. If that fails, they go back.
+- A file is never overwritten. When the name is taken, the new one gets a number.
+- To another drive a file is copied and compared first, and only then removed from the inbox.
+- A song that rekordbox already has keeps its track, with its cues.
+- Restoring a backup doesn't move files back to the inbox. Sync finds them as new songs in their folders.
 
-Songs are listened to before picking a subgenre, so this needs the audio player (8) and works from the keyboard:
-a song plays, skip through it, press a key to file it, and the next one starts.
+Built, and tried on a few real downloads on 2026-12-30.
 
-- Select several songs and file them together, by dragging them onto a subgenre or picking one from a list.
-- There are quite a few subgenres (number to confirm), so typing to find one is the main way. The most used ones
-  also get number keys.
-- New subgenres can be made while sorting, which also makes the folder.
-- A subgenre can be renamed or merged into another later, which moves its files and keeps cues and sets.
+Not built yet: renaming a subgenre or merging it into another, which moves its files and keeps cues and sets.
 
 ## 8. Audio player
 

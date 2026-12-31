@@ -138,6 +138,50 @@ export interface SongTags {
   year: number;
   trackNo: number;
   length: number; // in seconds
+  bpm: number; // 0 when the file doesn't say, like the others
+  key: string;
+}
+
+/** What a song in the inbox is called where tracks go by their ID. */
+export const inboxId = (file: string) => `inbox:${file}`;
+export const inboxFile = (id: string) => (id.startsWith('inbox:') ? id.slice('inbox:'.length) : null);
+
+/** A song that is the same as one in the inbox, or another version of it. */
+export interface InboxMatch {
+  id: string; // of the track, or an inboxId()
+  name: string; // of its file
+  format: string;
+  length: number | null;
+  inbox: boolean; // it is in the inbox as well
+  playlists: string[];
+}
+
+export interface InboxSong extends SongFields {
+  file: string;
+  name: string;
+  dir: string; // inside the inbox folder, '' for the inbox itself
+  contentId: string | null; // when rekordbox has this file already
+  format: string;
+  copies: InboxMatch[];
+  versions: InboxMatch[];
+}
+type SongFields = Pick<SongTags, 'title' | 'artist' | 'album' | 'genre' | 'comment' | 'bpm' | 'key' | 'length'>;
+
+/** A folder with its playlist, that songs can be filed into. */
+export interface Place {
+  dir: string; // inside the music folder
+  playlistId: string;
+  files: number;
+}
+
+export interface InboxReport {
+  folder: string | null; // the inbox
+  root: string | null; // the music folder
+  connected: boolean; // both were found
+  songs: InboxSong[];
+  places: Place[];
+  parents: { dir: string; home: string }[]; // where a new subgenre can go, and the playlist folder that goes with it
+  unsupported: number; // files of a kind that can't be added
 }
 
 /** One of several tracks that are the same song. */

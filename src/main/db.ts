@@ -1,4 +1,5 @@
 import SqliteDatabase from 'better-sqlite3-multiple-ciphers';
+import { existsSync } from 'node:fs';
 import type { Color, Entry, Library, MyTag, Playlist, Track, TrackTag } from '../shared/library.ts';
 import { fold, rootOf } from './files.ts';
 import { KEY } from './key.ts';
@@ -19,12 +20,27 @@ export function openDb(file: string, { readonly = false } = {}): Database {
   }
 }
 
+/** Files that move when the pending changes are applied: where they will be (folded) -> where they are until then. */
+const moves = new WeakMap<Database, Map<string, string>>();
+export const movesOf = (db: Database): ReadonlyMap<string, string> => moves.get(db) ?? new Map();
+export function noteMove(db: Database, from: string, to: string) {
+  if (!moves.has(db)) moves.set(db, new Map());
+  moves.get(db)!.set(fold(to), from);
+}
+
 // rekordbox keeps the drive letter a library was made with and notes which letter that drive has now.
+// A file that still has to be moved is where it was.
 export function driveMap(db: Database) {
   const { base, now } = db.prepare<[], { base?: string | null; now?: string | null }>(
     'select BaseDBDrive base, CurrentDBDrive now from djmdProperty').get() ?? {};
   const swap = (from?: string | null, to?: string | null) => (p: string) => (from && to && fold(p).startsWith(fold(from)) ? to + p.slice(from.length) : p);
-  return { toDisk: swap(base, now), toLibrary: swap(now, base) };
+  const mapped = swap(base, now);
+  const toDisk = (p: string) => {
+    const to = mapped(p);
+    const from = movesOf(db).get(fold(to));
+    return from && existsSync(from) ? from : to;
+  };
+  return { toDisk, toLibrary: swap(now, base) };
 }
 
 // rekordbox 7.3 stores the names of Spotify tracks encrypted. Those are left out rather than shown scrambled.

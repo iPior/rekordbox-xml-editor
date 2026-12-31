@@ -20,6 +20,9 @@ A desktop app for browsing and editing a rekordbox 6/7 library.
 - **Missing files:** find music files that were moved to another folder, and fix the playlists that use them.
 - **Folder sync:** link the folders your music is in to playlists. New files are added to the library and to their playlist,
   and files moved to another folder move to its playlist. rekordbox then offers to analyze the new songs.
+- **Inbox:** listen to new downloads and sort them from the keyboard. Each one moves to the folder and playlist you pick
+  when you apply your changes. Songs you already have, or have another version of, are marked, and
+  ones you don't want go to a `_Removed` folder.
 - **Safe saving:** edits wait in a list until you apply them, and can be undone until then. They are tried on a copy
   first, and your library is backed up before anything is written. Backups can be restored from the app.
 - **Several libraries:** switch between them, including ones on external drives.

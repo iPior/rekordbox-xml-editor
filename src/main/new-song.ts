@@ -28,12 +28,12 @@ export function newId(db: Database, table: string): string {
   }
 }
 
-/** Everything about a file that goes in the library, other than its artist, album and genre. */
-export function songValues(file: string, tags: SongTags): Values {
+/** Everything about a file that goes in the library, other than its artist, album and genre. `name`: when it gets another one. */
+export function songValues(file: string, tags: SongTags, name = path.basename(file)): Values {
   const { size, ino, birthtime } = fs.statSync(file, { bigint: true });
   return {
     ...NOT_ANALYZED,
-    FileNameL: path.basename(file), FileSize: Number(size), FileType: FILE_TYPES[path.extname(file).toLowerCase()] ?? 0,
+    FileNameL: name, FileSize: Number(size), FileType: FILE_TYPES[path.extname(file).toLowerCase()] ?? 0,
     rb_file_id: String(ino), // Windows' own ID for the file
     Title: tags.title, Length: tags.length, TrackNo: tags.trackNo, ReleaseYear: tags.year, ISRC: tags.isrc, Commnt: tags.comment,
     StockDate: day(new Date()), DateCreated: day(birthtime),

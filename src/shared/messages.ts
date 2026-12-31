@@ -1,6 +1,6 @@
 // Everything the window can ask for, and what it gets back.
 
-import type { DuplicateReport, LibraryState, MissingReport, SongTags, SyncReport, SyncSong } from './library.ts';
+import type { DuplicateReport, InboxReport, LibraryState, MissingReport, SongTags, SyncReport, SyncSong } from './library.ts';
 
 /* ---- edits ---- */
 
@@ -27,6 +27,14 @@ export interface EditInputs {
   mergeTracks: { groups: { keepId: string; replaceIds: string[] }[]; remove?: boolean };
   /** The window asks for this with the `sync` action, which reads the tags. */
   syncSongs: { songs: { song: SyncSong; tags: SongTags | null }[] };
+  /** The window asks for this with the `fileSongs` action. `from` and `to` are places on disk. */
+  fileSongs: {
+    songs: { from: string; to: string; contentId: string | null; tags: SongTags }[];
+    folder: string; // for showing
+    playlist: { id: string } | { name: string; parentId: string }; // an existing or a new one
+  };
+  /** The window asks for this with the `removeFromInbox` action. */
+  removeSongs: { songs: { from: string; to: string }[] };
 }
 
 export type EditType = keyof EditInputs;
@@ -51,6 +59,8 @@ export interface LibraryChoice {
   current: boolean;
 }
 
+export type FileTarget = { playlistId: string } | { parent: string; name: string };
+
 /** Each action as a function from what the window sends to what it gets. */
 export interface Actions {
   load(): Dropped;
@@ -67,6 +77,13 @@ export interface Actions {
   keepInPlaylist(input: { playlistId: string; on: boolean }): void;
   chooseMusicFolder(): void;
   sync(input: { files: string[] }): void;
+  inbox(): InboxReport;
+  /** Remembered by this app right away, like the music folder. */
+  chooseInbox(): void;
+  /** Moves songs from the inbox to the folder of a playlist, or to a new folder that also gets a playlist. */
+  fileSongs(input: { files: string[]; to: FileTarget }): void;
+  /** Moves songs from the inbox to the _Removed folder. */
+  removeFromInbox(input: { files: string[] }): void;
   undo(): Dropped;
   discard(): Dropped;
   apply(): BackupSummary;

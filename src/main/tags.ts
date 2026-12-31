@@ -9,7 +9,7 @@ import type { SongTags } from '../shared/library.ts';
 export const FILE_TYPES: Record<string, number> = { '.mp3': 1, '.flac': 5, '.wav': 11, '.aif': 12, '.aiff': 12 };
 
 type Read = (at: number, size: number) => Buffer;
-type Field = 'title' | 'artist' | 'album' | 'genre' | 'comment' | 'isrc' | 'year' | 'trackNo';
+type Field = 'title' | 'artist' | 'album' | 'genre' | 'comment' | 'isrc' | 'year' | 'trackNo' | 'bpm' | 'key';
 type Found = Partial<Record<Field, string[]>>;
 interface Raw { found: Found; length?: number }
 
@@ -22,6 +22,7 @@ const add = (found: Found, field: Field | undefined, values: string[]) => {
 
 const FLAC_NAMES: Record<string, Field> = {
   TITLE: 'title', ARTIST: 'artist', ALBUM: 'album', GENRE: 'genre', COMMENT: 'comment', ISRC: 'isrc', DATE: 'year', TRACKNUMBER: 'trackNo',
+  BPM: 'bpm', INITIALKEY: 'key', KEY: 'key',
 };
 
 function readFlac(read: Read, start: number): Raw {
@@ -58,6 +59,7 @@ function readFlac(read: Read, start: number): Raw {
 
 const ID3_NAMES: Record<string, Field> = {
   TIT2: 'title', TPE1: 'artist', TALB: 'album', TCON: 'genre', COMM: 'comment', TSRC: 'isrc', TDRC: 'year', TYER: 'year', TRCK: 'trackNo',
+  TBPM: 'bpm', TKEY: 'key',
   TT2: 'title', TP1: 'artist', TAL: 'album', TCO: 'genre', COM: 'comment', TRC: 'isrc', TYE: 'year', TRK: 'trackNo',
 };
 
@@ -191,5 +193,7 @@ export function readTags(file: string): SongTags {
     year: parseInt(text('year'), 10) || 0,
     trackNo: parseInt(text('trackNo'), 10) || 0,
     length: Math.floor(raw.length ?? 0),
+    bpm: parseFloat(raw.found.bpm?.[0] ?? '') || 0,
+    key: raw.found.key?.[0]?.trim() ?? '',
   };
 }

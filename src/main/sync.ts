@@ -2,7 +2,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import type { SyncFolder, SyncReport, SyncSong } from '../shared/library.ts';
+import type { Place, SyncFolder, SyncReport, SyncSong } from '../shared/library.ts';
 import { driveMap, type Database } from './db.ts';
 import { replacedTracks } from './duplicates.ts';
 import { fold, rootOf } from './files.ts';
@@ -12,6 +12,7 @@ import { FILE_TYPES } from './tags.ts';
 /** What was chosen by hand. Kept by this app, next to the pending changes. */
 export interface SyncChoices {
   root?: string; // the music folder
+  inbox?: string; // the folder new downloads are in
   links?: Record<string, string>; // folder inside it -> playlist ID, or '' for none
   kept?: string[]; // playlists that songs stay in when their file moves to another folder
   replaced?: string[]; // files of duplicates that were replaced, also once they are removed in rekordbox
@@ -43,11 +44,13 @@ function guessRoot(files: string[]): string | null {
   return root.length > (rootOf(root) ?? '').length ? root.slice(0, -1) : null; // never a whole drive
 }
 
-/** Every folder with music in it, and how many files can't be added. */
-function findMusic(root: string) {
+/** Every folder with music in it, and how many files can't be added. Null when the folder isn't there. */
+export function findMusic(root: string, { inbox, empty = false }: { inbox?: string; empty?: boolean } = {}) {
+  if (!fs.existsSync(root)) return null;
   const folders = new Map<string, string[]>(); // folder inside the root, '' for the root itself -> names
   let unsupported = 0;
   const walk = (inside: string) => {
+    if (inbox && key(`${root}/${inside}`) === key(inbox)) return; // those still have to be sorted
     const names: string[] = [];
     for (const e of readDir(inside ? `${root}/${inside}` : root)) {
       if (e.isDirectory()) {
@@ -57,7 +60,7 @@ function findMusic(root: string) {
         else if (/\.(m4a|aac|ogg|wma|alac)$/i.test(e.name)) unsupported++;
       }
     }
-    if (names.length) folders.set(inside, names);
+    if (names.length || empty) folders.set(inside, names);
   };
   walk('');
   return { folders, unsupported };
@@ -76,26 +79,15 @@ export function musicRoot(db: Database, choices: SyncChoices): string | null {
   return guessRoot(db.prepare<[], string>('select FolderPath from djmdContent where rb_local_deleted = 0').pluck().all().filter(rootOf).map(toDisk));
 }
 
-export function findSync(db: Database, choices: SyncChoices): SyncReport {
+function tracksOf(db: Database) {
   const { toDisk } = driveMap(db);
-  const tracks = db.prepare<[], TrackRow>(`
+  return db.prepare<[], TrackRow>(`
     select ID id, FolderPath path, FileSize size from djmdContent where rb_local_deleted = 0 order by created_at desc`).all()
     .filter((t) => rootOf(t.path)).map((t) => ({ ...t, file: toDisk(t.path) }));
-  const root = musicRoot(db, choices);
-  if (!root || !fs.existsSync(root)) return { root, connected: false, folders: [], unsupported: 0, leaving: [] };
+}
 
-  const replaced = new Set(replacedTracks(db).map((t) => t.id));
-  const oldFiles = new Set(choices.replaced?.map(key));
-  const { folders, unsupported } = findMusic(root);
-  const onDisk = new Set([...folders].flatMap(([dir, names]) => names.map((n) => key(dir ? `${root}/${dir}/${n}` : `${root}/${n}`))));
-  const dirIn = new Map([...folders.keys()].map((dir) => [key(dir ? `${root}/${dir}` : root), dir]));
-  const owner = new Map(tracks.map((t) => [key(t.file), t]));
-  const inside = key(`${root}/`);
-  const gone = Map.groupBy(tracks.filter((t) => !replaced.has(t.id) && key(t.file).startsWith(inside) && !onDisk.has(key(t.file)) && !fs.existsSync(t.file)),
-    (t) => path.posix.basename(t.file).normalize('NFC'));
-  const shortDir = (file: string) => (key(file).startsWith(inside) ? dirOf(file).slice(root.length + 1) || nameOf('') : dirOf(file));
-  const byName = new Map(tracks.filter((t) => onDisk.has(key(t.file))).map((t) => [loose(t.file), t]));
-
+/** Which playlist goes with which folder. */
+function linkFolders(db: Database, root: string, choices: SyncChoices, folders: Map<string, string[]>, owner: Map<string, TrackRow>) {
   const all = db.prepare<[], PlaylistRow>(`
     select ID id, Name name, ParentID parentId, Attribute attribute, usn from djmdPlaylist where rb_local_deleted = 0 order by Seq`).all();
   const playlists = new Map(all.filter((p) => p.attribute === PLAYLIST && p.usn == null && !MANAGED.has(p.id)).map((p) => [p.id, p]));
@@ -106,8 +98,6 @@ export function findSync(db: Database, choices: SyncChoices): SyncReport {
     holds.get(e.p)!.add(e.t);
     isIn.set(e.t, (isIn.get(e.t) ?? new Set()).add(e.p));
   }
-
-  /* ---- which playlist goes with which folder ---- */
 
   const sameName = (a: string, b: string) => a.normalize('NFC').toLowerCase() === b.normalize('NFC').toLowerCase();
   const nameOf = (dir: string) => path.posix.basename(dir || root);
@@ -136,6 +126,46 @@ export function findSync(db: Database, choices: SyncChoices): SyncReport {
     const empty = [...playlists.values()].find((p) => p.parentId === home(dirOf(dir)) && sameName(p.name, nameOf(dir)));
     if (empty) links.set(dir, { id: empty.id, sure: true });
   }
+  return { links, playlists, isIn, home };
+}
+
+/** The folders that songs can be filed into: the ones that go with a playlist for sure. */
+export function findPlaces(db: Database, root: string, choices: SyncChoices): { places: Place[]; parents: { dir: string; home: string }[] } | null {
+  const folders = findMusic(root, { ...choices, empty: true })?.folders;
+  if (!folders) return null;
+  for (const dir of Object.keys(choices.links ?? {})) if (!folders.has(dir)) folders.set(dir, []); // made when the changes are applied
+  const { links, home } = linkFolders(db, root, choices, folders, new Map(tracksOf(db).map((t) => [key(t.file), t])));
+  const best = new Map<string, Place>(); // a playlist can go with several folders
+  for (const [dir, { id, sure }] of links) {
+    const place = { dir, playlistId: id, files: folders.get(dir)!.length };
+    const old = best.get(id);
+    if (sure && (!old || place.files > old.files)) best.set(id, place);
+  }
+  const places = [...best.values()].sort((a, b) => a.dir.localeCompare(b.dir));
+  const parents = [...new Set(places.filter((p) => p.dir).map((p) => dirOf(p.dir)))].map((dir) => (dir === '.' ? '' : dir));
+  return { places, parents: parents.map((dir) => ({ dir, home: home(dir) })) };
+}
+
+export function findSync(db: Database, choices: SyncChoices): SyncReport {
+  const tracks = tracksOf(db);
+  const root = musicRoot(db, choices);
+  const music = root ? findMusic(root, choices) : null;
+  if (!root || !music) return { root, connected: false, folders: [], unsupported: 0, leaving: [] };
+
+  const replaced = new Set(replacedTracks(db).map((t) => t.id));
+  const oldFiles = new Set(choices.replaced?.map(key));
+  const { folders, unsupported } = music;
+  const onDisk = new Set([...folders].flatMap(([dir, names]) => names.map((n) => key(dir ? `${root}/${dir}/${n}` : `${root}/${n}`))));
+  const dirIn = new Map([...folders.keys()].map((dir) => [key(dir ? `${root}/${dir}` : root), dir]));
+  const owner = new Map(tracks.map((t) => [key(t.file), t]));
+  const nameOf = (dir: string) => path.posix.basename(dir || root);
+  const inside = key(`${root}/`);
+  const gone = Map.groupBy(tracks.filter((t) => !replaced.has(t.id) && key(t.file).startsWith(inside) && !onDisk.has(key(t.file)) && !fs.existsSync(t.file)),
+    (t) => path.posix.basename(t.file).normalize('NFC'));
+  const shortDir = (file: string) => (key(file).startsWith(inside) ? dirOf(file).slice(root.length + 1) || nameOf('') : dirOf(file));
+  const byName = new Map(tracks.filter((t) => onDisk.has(key(t.file))).map((t) => [loose(t.file), t]));
+
+  const { links, playlists, isIn, home } = linkFolders(db, root, choices, folders, owner);
   const linked = new Set([...links.values()].map((l) => l.id));
   // A playlist without a folder, next to ones that have one, is for songs that still have to be sorted.
   const genres = new Set([...linked].map((id) => playlists.get(id)!.parentId).filter((id) => id !== 'root'));

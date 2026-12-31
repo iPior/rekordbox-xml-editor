@@ -4,14 +4,16 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { DuplicateReport, LibraryState, MissingReport, SyncReport } from '../shared/library.ts';
-import type { BackupSummary, Dropped, EditInputs, EditType } from '../shared/messages.ts';
-import { driveMap, openDb, readLibrary, type Database } from './db.ts';
+import type { DuplicateReport, InboxReport, LibraryState, MissingReport, SongTags, SyncReport } from '../shared/library.ts';
+import type { BackupSummary, Dropped, EditInputs, EditType, FileTarget } from '../shared/messages.ts';
+import { driveMap, movesOf, openDb, readLibrary, type Database } from './db.ts';
 import { findDuplicates, replacedTracks } from './duplicates.ts';
 import { fail, messageOf } from './errors.ts';
+import { moveAll } from './file-moves.ts';
 import { fold, rootOf } from './files.ts';
-import { findMissing, REMOVED } from './missing.ts';
-import { buildOp, checkIntegrity, runOp, type Op } from './ops.ts';
+import { findInbox } from './inbox.ts';
+import { findMissing, REMOVED, SKIP } from './missing.ts';
+import { buildOp, checkIntegrity, filesOf, runOp, type Op } from './ops.ts';
 import { syncPlaylistXml, type PlaylistChanges } from './playlist-xml.ts';
 import { findSync, musicRoot, type SyncChoices } from './sync.ts';
 import { readTags } from './tags.ts';
@@ -29,12 +31,18 @@ function writeFileAtomic(file: string, data: string) {
 }
 
 /** The same name with a number, when there already is such a file. */
-function freeName(file: string): string {
+function freeName(file: string, isTaken: (file: string) => boolean = fs.existsSync): string {
   const { dir, name, ext } = path.posix.parse(file);
   let free = file;
-  for (let i = 2; fs.existsSync(free); i++) free = `${dir}/${name} (${i})${ext}`;
+  for (let i = 2; isTaken(free); i++) free = `${dir}/${name} (${i})${ext}`;
   return free;
 }
+
+const tidyPath = (dir: string) => dir.replaceAll('\\', '/').replace(/\/$/, '');
+/** Whether something is inside a folder, or is that folder. */
+const contains = (dir: string, file: string) => `${fold(path.posix.normalize(file))}/`.startsWith(`${fold(dir)}/`);
+/** What Windows doesn't allow in the name of a folder, and names that sync skips. */
+const BAD_NAME = /[<>:"/\\|?*\x00-\x1f]|[. ]$|^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i;
 
 /** What is written to backup.json. */
 interface BackupInfo {
@@ -67,6 +75,7 @@ export class Store {
   private readonly base: string; // untouched copy, for undo
   private readonly work: string; // copy with the pending changes in it
   private copiedStamp = '';
+  private readonly tags = new Map<string, { stamp: string; tags: SongTags }>(); // of the files in the inbox
   pending: Op[] = [];
   db: Database | null = null;
 
@@ -240,8 +249,8 @@ export class Store {
 
   /** Links belong to a music folder, so they start over with another one. */
   setMusicFolder(root: string) {
-    const { replaced, kept } = this.syncChoices();
-    this.saveSyncChoices({ root: root.replaceAll('\\', '/').replace(/\/$/, ''), replaced, kept });
+    const { replaced, kept, inbox } = this.syncChoices();
+    this.saveSyncChoices({ root: tidyPath(root), replaced, kept, ...(inbox && !contains(inbox, tidyPath(root)) && { inbox }) });
   }
 
   private saveSyncChoices(choices: SyncChoices) {
@@ -263,6 +272,89 @@ export class Store {
       await new Promise(setImmediate); // keeps the window working while many files are read
     }
     this.edit('syncSongs', { songs });
+  }
+
+  async inbox(): Promise<InboxReport> {
+    return findInbox(this.copy(), this.syncChoices(), (file) => {
+      const { size, mtimeMs } = fs.statSync(file);
+      const stamp = `${size}:${mtimeMs}`;
+      const known = this.tags.get(file);
+      if (known?.stamp === stamp) return known.tags;
+      const tags = readTags(file);
+      this.tags.set(file, { stamp, tags });
+      return tags;
+    });
+  }
+
+  setInbox(folder: string) {
+    const inbox = tidyPath(folder);
+    const choices = this.syncChoices();
+    const root = musicRoot(this.copy(), choices);
+    if (/^([a-z]:)?$/i.test(inbox)) fail('Choose a folder, not a whole drive.');
+    if (root && contains(inbox, root)) fail('Your music folder is in there. Choose a folder that only has new downloads in it.');
+    const place = this.compareFolders().folders.find((f) => f.playlistId && f.sure && contains(inbox, `${root}/${f.dir}`));
+    if (place) fail(`${place.name} already goes with a playlist. Choose a folder that only has new downloads in it.`);
+    this.saveSyncChoices({ ...choices, inbox });
+  }
+
+  /** A song in the inbox, for playing it. Null for any other file. */
+  inboxSong(file: string): string | null {
+    const { inbox } = this.syncChoices();
+    return inbox && contains(inbox, file) ? file : null;
+  }
+
+  private async chosenIn(files: string[]) {
+    const report = await this.inbox();
+    return { ...report, chosen: [...new Set(files)].map((file) => report.songs.find((s) => s.file === file) ?? fail('That song is no longer in the inbox.')) };
+  }
+
+  /** Moves songs from the inbox to the _Removed folder when the changes are applied. */
+  async removeFromInbox(files: string[]) {
+    const { root, folder, chosen } = await this.chosenIn(files);
+    if (!root || !folder) return fail('Choose your music folder under Sync first.');
+    const kept = chosen.find((s) => s.contentId);
+    if (kept) fail(`"${kept.name}" is a track in rekordbox, which would lose its file. Move it to a folder instead.`);
+    const taken = new Set(movesOf(this.copy()).keys());
+    const songs = chosen.map((s) => {
+      const wanted = path.posix.join(path.posix.dirname(root), REMOVED, path.posix.basename(folder), s.dir, s.name);
+      const to = freeName(wanted, (file) => taken.has(fold(file)) || fs.existsSync(file));
+      taken.add(fold(to));
+      return { from: s.file, to };
+    });
+    this.edit('removeSongs', { songs });
+  }
+
+  /** Files songs from the inbox, as one change. The files themselves move when it is applied. */
+  async fileSongs(files: string[], to: FileTarget) {
+    const db = this.copy();
+    const { places, parents, root, chosen } = await this.chosenIn(files);
+    let dir: string;
+    let playlist: EditInputs['fileSongs']['playlist'];
+    if ('playlistId' in to) {
+      dir = places.find((p) => p.playlistId === to.playlistId)?.dir ?? fail('No folder goes with that playlist. Link one to it under Sync first.');
+      playlist = { id: to.playlistId };
+    } else {
+      const name = to.name.trim();
+      const parent = parents.find((p) => p.dir === to.parent) ?? fail('That folder is no longer there.');
+      if (!name || BAD_NAME.test(name) || SKIP.test(name)) fail(`"${name}" can't be the name of a folder.`);
+      dir = parent.dir ? `${parent.dir}/${name}` : name;
+      if (fs.existsSync(`${root}/${dir}`) || places.some((p) => fold(p.dir) === fold(dir))) fail(`There already is a folder ${dir}. Link a playlist to it under Sync first.`);
+      playlist = { name, parentId: parent.home };
+    }
+    const { toLibrary } = driveMap(db);
+    const used = db.prepare('select 1 from djmdContent where FolderPath = ? collate nocase and rb_local_deleted = 0');
+    const taken = new Set<string>();
+    const isTaken = (file: string) => taken.has(fold(file)) || fs.existsSync(file) || !!used.get(toLibrary(file));
+    const moves = chosen.map((s) => {
+      const wanted = [root, dir, s.name].filter(Boolean).join('/');
+      const free = freeName(wanted, isTaken);
+      // rekordbox keeps the name of a song in its analysis too.
+      if (s.contentId && free !== wanted) fail(`There already is another "${s.name}" in ${dir}.`);
+      taken.add(fold(free));
+      return { from: s.file, to: free, contentId: s.contentId, tags: readTags(s.file) };
+    });
+    this.edit('fileSongs', { songs: moves, folder: dir, playlist });
+    if (!('playlistId' in to)) this.linkFolder(dir, (this.pending.at(-1) as Op<'fileSongs'>).args.playlistId);
   }
 
   edit<T extends EditType>(type: T, input: EditInputs[T]) {
@@ -303,21 +395,14 @@ export class Store {
     }
 
     const backup = this.backup(`Before applying ${this.pending.length} change${this.pending.length === 1 ? '' : 's'}`);
-    await this.assertClosed();
-
-    let committed = false;
-    const db = openDb(this.live);
+    const putBack = await moveAll(this.pending.flatMap(filesOf))
+      .catch((err: unknown) => fail(`Your library was not changed: ${messageOf(err)}`));
     try {
-      const xml = db.transaction(() => this.nextXml(db, this.replay(db))).immediate();
-      committed = true;
-      if (xml != null) writeFileAtomic(path.join(this.libraryDir, XML), xml);
-      if (this.digest(db) !== expected) throw new Error('the saved result did not match the test run');
-      db.close();
+      await this.assertClosed();
+      this.write(backup, expected);
     } catch (err) {
-      db.close();
-      if (!committed) throw new Error(`Your library was not changed: ${messageOf(err)}`);
-      this.copyBack(backup.dir);
-      throw new Error(`Your library was put back from the backup, because ${messageOf(err)}`);
+      await putBack();
+      throw err;
     }
 
     const files = this.removing(this.copy());
@@ -334,6 +419,24 @@ export class Store {
     this.savePending();
     this.refresh();
     return backup;
+  }
+
+  /** Does the pending changes on the real library, or leaves it as it was. */
+  private write(backup: Backup, expected: string) {
+    let committed = false;
+    const db = openDb(this.live);
+    try {
+      const xml = db.transaction(() => this.nextXml(db, this.replay(db))).immediate();
+      committed = true;
+      if (xml != null) writeFileAtomic(path.join(this.libraryDir, XML), xml);
+      if (this.digest(db) !== expected) throw new Error('the saved result did not match the test run');
+      db.close();
+    } catch (err) {
+      db.close();
+      if (!committed) throw new Error(`Your library was not changed: ${messageOf(err)}`);
+      this.copyBack(backup.dir);
+      throw new Error(`Your library was put back from the backup, because ${messageOf(err)}`);
+    }
   }
 
   async restore(id: string) {

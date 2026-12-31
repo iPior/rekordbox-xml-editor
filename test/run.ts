@@ -3,7 +3,7 @@ import electron from 'electron';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 
-const SHARDS = 6;
+const SHARDS = 10;
 const program = electron as unknown as string; // outside Electron, the package is just the path to it
 const run = (file: string, shard = '0/1') => new Promise<boolean>((resolve) => {
   const child = spawn(program, [path.join(import.meta.dirname, file)], {

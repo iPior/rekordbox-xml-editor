@@ -8,6 +8,7 @@ import { readCover } from '../src/main/covers.ts';
 import { addTrack } from '../scripts/add-track.ts';
 import { compareLibraries } from '../scripts/compare-libraries.ts';
 import { serveSong } from '../src/main/songs.ts';
+import { moveByCopy } from '../src/main/file-moves.ts';
 import { readTags } from '../src/main/tags.ts';
 import { setup, T0, withMusic, XML } from './made-up-library.ts';
 
@@ -725,4 +726,219 @@ test('songs are read in the parts that are asked for, and only when their track 
   assert.equal((await ask('3')).status, 415); // can't be played
   assert.equal((await ask('4')).status, 404); // no file
   assert.equal((await ask('nope')).status, 404);
+});
+
+/** The folders of withFolders(), and an inbox next to them. "Inside" and "Other" go with playlists. */
+function withInbox(t: TestContext) {
+  const s = withFolders(t);
+  const inbox = `${s.music}/_Inbox`;
+  fs.mkdirSync(`${inbox}/Album`, { recursive: true });
+  fs.writeFileSync(`${inbox}/one.flac`, flac(180, 'One', ['ARTIST=Someone', 'BPM=126', 'INITIALKEY=8A']));
+  fs.writeFileSync(`${inbox}/Album/two.flac`, flac(240, 'Two'));
+  fs.writeFileSync(`${inbox}/Album/cover.jpg`, 'no song');
+  s.store.setInbox(inbox.replaceAll('/', '\\'));
+  const names = async () => (await s.store.inbox()).songs.map((x) => x.name).sort();
+  return { ...s, inbox, names };
+}
+
+test('the inbox lists new songs, what they say about themselves and where they can go, and sync leaves them out', async (t) => {
+  const { store, inbox, folder } = withInbox(t);
+  const { songs, places, parents, connected } = await store.inbox();
+  assert.equal(connected, true);
+  const one = songs.find((s) => s.name === 'one.flac')!;
+  assert.deepEqual([one.file, one.dir, one.title, one.bpm, one.key, one.length, one.contentId], [`${inbox}/one.flac`, '', 'One', 126, '8A', 180, null]);
+  assert.deepEqual(songs.map((s) => s.dir).sort(), ['', 'Album']);
+  assert.deepEqual(places.map((p) => [p.dir, p.playlistId]), [['Inside', '11'], ['Other', '13']]);
+  assert.deepEqual(parents, [{ dir: '', home: '10' }]);
+  assert.equal(store.compareFolders().folders.some((f) => f.dir.startsWith('_Inbox')), false);
+  assert.ok(folder('Inside'));
+  assert.equal(store.inboxSong(`${inbox}/one.flac`), `${inbox}/one.flac`);
+  assert.equal(store.inboxSong(`${inbox}/../Inside/a.mp3`), null);
+});
+
+test('the inbox can\'t be the music folder, or a folder that goes with a playlist', (t) => {
+  const { store, music } = withFolders(t);
+  assert.throws(() => store.setInbox(music), /Your music folder is in there/);
+  assert.throws(() => store.setInbox(path.dirname(music)), /Your music folder is in there/);
+  assert.throws(() => store.setInbox(`${music}/Inside`), /already goes with a playlist/);
+  assert.throws(() => store.setInbox('C:\\'), /whole drive/);
+});
+
+test('the inbox warns about songs that are in the library or in the inbox already', async (t) => {
+  const { store, inbox, sql } = withInbox(t);
+  sql((d) => {
+    d.prepare("insert into djmdArtist (ID, Name, created_at, updated_at) values ('a1', 'Someone', '', '')").run();
+    d.prepare("update djmdContent set Title = 'One', ArtistID = 'a1', Length = 181 where ID = '1'").run();
+    d.prepare("update djmdContent set Title = 'Two (Extended Mix)', ArtistID = 'a1', Length = 400 where ID = '4'").run();
+  });
+  fs.writeFileSync(`${inbox}/two again.flac`, flac(240, 'Two'));
+  store.refresh();
+  const { songs } = await store.inbox();
+  const about = (name: string) => { const s = songs.find((x) => x.name === name)!; return [s.copies.map((c) => [c.name, c.playlists, c.inbox]), s.versions.map((c) => c.name)]; };
+  assert.deepEqual(about('one.flac'), [[['a.mp3', ['Inside'], false]], []]);
+  assert.deepEqual(about('two.flac'), [[['two again.flac', [], true]], ['d.mp3']]);
+});
+
+test('a filed song waits in the inbox until changes are applied, and can be undone', async (t) => {
+  const { store, inbox, names, at, order, live, inLibrary, music } = withInbox(t);
+  await store.fileSongs([`${inbox}/one.flac`], { playlistId: '13' });
+  assert.deepEqual(store.state().pending, ['Move "One" to Other']);
+  assert.deepEqual(await names(), ['two.flac']);
+  const id = store.state().tracks.find((x) => x.title === 'One')!.id;
+  assert.equal(store.fileOf(id), `${inbox}/one.flac`); // where it can be played
+  assert.equal(store.missing().tracks.some((x) => x.id === id), false);
+  assert.ok(fs.existsSync(`${inbox}/one.flac`) && !fs.existsSync(at('Other/one.flac')));
+
+  store.undo();
+  assert.deepEqual(await names(), ['one.flac', 'two.flac']);
+  assert.equal(store.state().tracks.some((x) => x.title === 'One'), false);
+
+  const before = fs.readFileSync(`${inbox}/one.flac`);
+  await store.fileSongs([`${inbox}/one.flac`, `${inbox}/Album/two.flac`], { playlistId: '13' });
+  assert.deepEqual(store.state().pending, ['Move 2 songs to Other']);
+  await store.apply();
+  assert.deepEqual(fs.readFileSync(at('Other/one.flac')), before);
+  assert.deepEqual([fs.existsSync(`${inbox}/one.flac`), fs.existsSync(at('Other/two.flac'))], [false, true]);
+  const [song] = live(`select c.*, a.Name artist from djmdContent c join djmdArtist a on a.ID = c.ArtistID where c.Title = 'One'`);
+  assert.deepEqual([song?.FolderPath, song?.FileNameL, song?.artist, song?.Length, song?.ContentLink], [inLibrary('Other/one.flac'), 'one.flac', 'Someone', 180, 14]);
+  assert.equal(song?.rb_file_id, String(fs.statSync(path.join(music, 'Other/one.flac'), { bigint: true }).ino));
+  assert.equal(store.fileOf(String(song?.ID)), at('Other/one.flac'));
+  assert.ok(order('13').includes(String(song?.ID)));
+  assert.deepEqual(store.compareFolders().folders.find((f) => f.dir === 'Other')!.songs.map((x) => x.name), ['b.mp3', 'c.mp3']); // as before
+});
+
+test('a new subgenre gets a folder and a playlist, and more songs can follow before it is made', async (t) => {
+  const { store, inbox, at, find, order } = withInbox(t);
+  await store.fileSongs([`${inbox}/one.flac`], { parent: '', name: 'Fresh' });
+  const { id, parentId } = find('Fresh')!;
+  assert.equal(parentId, '10');
+  assert.equal(fs.existsSync(at('Fresh')), false);
+  await store.fileSongs([`${inbox}/Album/two.flac`], { playlistId: id });
+  assert.deepEqual(store.pending.map((p) => p.label), ['Make a new folder and move "One" to Fresh', 'Move "Two" to Fresh']);
+  store.undo();
+  store.undo();
+  assert.equal(find('Fresh'), undefined);
+  assert.equal((await store.inbox()).places.some((p) => p.dir === 'Fresh'), false);
+  await store.fileSongs([`${inbox}/one.flac`], { parent: '', name: 'Fresh' });
+  await store.apply();
+  assert.ok(fs.existsSync(at('Fresh/one.flac')));
+  assert.equal(order(find('Fresh')!.id).length > 0, true);
+  assert.deepEqual(store.compareFolders().folders.find((f) => f.dir === 'Fresh')!.songs, []);
+  for (const name of ['', 'a/b', 'what?', 'dot.', 'CON', '_Removed']) {
+    await assert.rejects(store.fileSongs([`${inbox}/Album/two.flac`], { parent: '', name }), /can't be the name/);
+  }
+  await assert.rejects(store.fileSongs([`${inbox}/Album/two.flac`], { parent: '', name: 'inside' }), /already is a folder/);
+  await assert.rejects(store.fileSongs([`${inbox}/Album/two.flac`], { playlistId: '12' }), /No folder goes with/);
+  await assert.rejects(store.fileSongs([at('Inside/a.mp3')], { playlistId: '13' }), /no longer in the inbox/);
+});
+
+test('filing never overwrites a file: it gets a number, or nothing is moved at all', async (t) => {
+  const { store, inbox, at, live, names } = withInbox(t);
+  fs.writeFileSync(at('Other/one.flac'), 'another song');
+  fs.writeFileSync(`${inbox}/Album/one.flac`, flac(99, 'Third'));
+  await store.fileSongs([`${inbox}/one.flac`, `${inbox}/Album/one.flac`], { playlistId: '13' });
+  await store.apply();
+  assert.equal(fs.readFileSync(at('Other/one.flac'), 'utf8'), 'another song');
+  assert.deepEqual(live("select FileNameL n from djmdContent where FileNameL like 'one%' order by 1").map((r) => r.n), ['one (2).flac', 'one (3).flac']);
+  assert.ok(fs.existsSync(at('Other/one (2).flac')) && fs.existsSync(at('Other/one (3).flac')));
+
+  // Another file takes the place after filing.
+  await store.fileSongs([`${inbox}/Album/two.flac`], { playlistId: '13' });
+  fs.writeFileSync(at('Other/two.flac'), 'in the way');
+  const before = live('select count(*) n from djmdContent');
+  await assert.rejects(store.apply(), /was not touched.*There is another "two.flac"/);
+  assert.equal(fs.readFileSync(at('Other/two.flac'), 'utf8'), 'in the way');
+  assert.deepEqual(live('select count(*) n from djmdContent'), before);
+  assert.match(store.refresh().join(), /There is another "two.flac"/); // so it can be filed again
+  assert.deepEqual(await names(), ['two.flac']);
+});
+
+test('when the library can\'t be written, the files go back to the inbox', async (t) => {
+  const { store, inbox, at, running, names } = withInbox(t);
+  await store.fileSongs([`${inbox}/one.flac`, `${inbox}/Album/two.flac`], { playlistId: '13' });
+  const real = store.digest;
+  let calls = 0;
+  let moved = false;
+  store.digest = (db) => {
+    if (++calls !== 2) return real.call(store, db);
+    moved = fs.existsSync(at('Other/one.flac')) && !fs.existsSync(`${inbox}/one.flac`);
+    return 'mismatch';
+  };
+  await assert.rejects(store.apply(), /put back from the backup/);
+  assert.equal(moved, true);
+  store.digest = real;
+  assert.ok(fs.existsSync(`${inbox}/one.flac`) && fs.existsSync(`${inbox}/Album/two.flac`));
+  assert.ok(!fs.existsSync(at('Other/one.flac')) && !fs.existsSync(at('Other/two.flac')));
+
+  running.push('rekordbox.exe');
+  await assert.rejects(store.apply(), /Close rekordbox/);
+  assert.ok(fs.existsSync(`${inbox}/one.flac`));
+  running.pop();
+  // The app stopped between moving a file and writing the library.
+  fs.renameSync(`${inbox}/one.flac`, at('Other/one.flac'));
+  assert.deepEqual(store.refresh(), []);
+  await store.apply();
+  assert.ok(fs.existsSync(at('Other/one.flac')) && fs.existsSync(at('Other/two.flac')));
+  assert.deepEqual(await names(), []);
+});
+
+test('a song in the inbox that rekordbox has already keeps its track', async (t) => {
+  const { store, inbox, at, live, inLibrary, sql, order } = withInbox(t);
+  sql((d) => d.prepare("update djmdContent set FolderPath = ? where ID = '1'").run(inLibrary('_Inbox/one.flac')));
+  store.refresh();
+  assert.equal((await store.inbox()).songs.find((s) => s.name === 'one.flac')!.contentId, '1');
+  await store.fileSongs([`${inbox}/one.flac`], { playlistId: '13' });
+  assert.equal(store.fileOf('1'), `${inbox}/one.flac`);
+  await store.apply();
+  assert.equal(live("select FolderPath p from djmdContent where ID = '1'")[0]?.p, inLibrary('Other/one.flac'));
+  assert.ok(fs.existsSync(at('Other/one.flac')));
+  assert.ok(order('13').includes('1') && order('11').includes('1'));
+});
+
+test('a filed song that is removed as a duplicate ends up in _Removed', async (t) => {
+  const { store, inbox, music, at } = withInbox(t);
+  await store.fileSongs([`${inbox}/one.flac`], { playlistId: '13' });
+  const id = store.state().tracks.find((x) => x.title === 'One')!.id;
+  store.edit('mergeTracks', { groups: [{ keepId: '1', replaceIds: [id] }], remove: true });
+  assert.equal((await store.inbox()).songs.some((s) => s.name === 'one.flac'), false);
+  await store.apply();
+  assert.equal(fs.existsSync(`${inbox}/one.flac`) || fs.existsSync(at('Other/one.flac')), false);
+  assert.ok(fs.existsSync(path.join(path.dirname(music), '_Removed/Other/one.flac')));
+});
+
+test('a file goes to another drive by copying it, and stays when that fails', async (t) => {
+  const { inbox, at } = withInbox(t);
+  const before = fs.readFileSync(`${inbox}/one.flac`);
+  await moveByCopy(`${inbox}/one.flac`, at('Other/one.flac'));
+  assert.deepEqual([fs.readFileSync(at('Other/one.flac')), fs.existsSync(`${inbox}/one.flac`)], [before, false]);
+  fs.writeFileSync(`${inbox}/one.flac`, 'other');
+  await assert.rejects(moveByCopy(`${inbox}/one.flac`, at('Other/one.flac')), /another file/);
+  assert.deepEqual([fs.readFileSync(at('Other/one.flac')), fs.readFileSync(`${inbox}/one.flac`, 'utf8')], [before, 'other']);
+  assert.deepEqual(fs.readdirSync(at('Other')).filter((n) => n.endsWith('.rbm-tmp')), []);
+});
+
+test('a song removed from the inbox goes to _Removed when changes are applied, and the library stays as it is', async (t) => {
+  const { store, inbox, music, names, live, inLibrary, sql } = withInbox(t);
+  const removed = path.join(path.dirname(music), '_Removed/_Inbox');
+  await store.removeFromInbox([`${inbox}/Album/two.flac`]);
+  assert.deepEqual(store.state().pending, ['Remove "two.flac" from the inbox']);
+  assert.deepEqual(await names(), ['one.flac']);
+  assert.ok(fs.existsSync(`${inbox}/Album/two.flac`));
+  store.undo();
+  assert.deepEqual(await names(), ['one.flac', 'two.flac']);
+
+  fs.mkdirSync(path.join(removed, 'Album'), { recursive: true });
+  fs.writeFileSync(path.join(removed, 'Album/two.flac'), 'removed before');
+  const before = live("select int_1 n from agentRegistry union all select count(*) from djmdContent");
+  await store.removeFromInbox([`${inbox}/Album/two.flac`]);
+  await store.apply();
+  assert.equal(fs.existsSync(`${inbox}/Album/two.flac`), false);
+  assert.equal(fs.readFileSync(path.join(removed, 'Album/two.flac'), 'utf8'), 'removed before');
+  assert.ok(fs.existsSync(path.join(removed, 'Album/two (2).flac')));
+  assert.deepEqual(live("select int_1 n from agentRegistry union all select count(*) from djmdContent"), before);
+
+  sql((d) => d.prepare("update djmdContent set FolderPath = ? where ID = '1'").run(inLibrary('_Inbox/one.flac')));
+  store.refresh();
+  await assert.rejects(store.removeFromInbox([`${inbox}/one.flac`]), /is a track in rekordbox/);
+  await assert.rejects(store.removeFromInbox([`${music}/Inside/a.mp3`]), /no longer in the inbox/);
 });

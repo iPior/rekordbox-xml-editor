@@ -3,12 +3,15 @@
 
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
+import type { SongTags } from '../shared/library.ts';
 import type { EditInputs, EditType } from '../shared/messages.ts';
-import { driveMap, type Database } from './db.ts';
+import { driveMap, noteMove, type Database } from './db.ts';
 import { DUPLICATE_TAG } from '../shared/duplicates.ts';
 import { fileChecker } from './duplicates.ts';
 import { fail } from './errors.ts';
-import { rootOf } from './files.ts';
+import { hasMoved, type FileMove } from './file-moves.ts';
+import { fold, rootOf } from './files.ts';
 import { findMissing } from './missing.ts';
 import { newId, ownerValues, songValues } from './new-song.ts';
 import type { PlaylistChanges } from './playlist-xml.ts';
@@ -19,6 +22,8 @@ interface NewIds { id: string; uuid: string }
 interface NewLink extends NewIds { contentId: string }
 interface Named extends NewIds { name: string } // the IDs are only used when the library doesn't have that name yet
 type Values = Record<string, string | number | null>;
+
+interface NewSong extends NewIds { values: Values; names: { artist: Named | null; album: Named | null; genre: Named | null } }
 
 interface OpArgs {
   createPlaylist: NewIds & { name: string; parentId: string; folder: boolean };
@@ -47,11 +52,20 @@ interface OpArgs {
     removes?: { id: string; from: string }[]; // the replaced tracks with their files, when they also leave the library
   };
   syncSongs: {
-    adds: (NewIds & { file: string; values: Values; names: { artist: Named | null; album: Named | null; genre: Named | null } })[];
+    adds: (NewSong & { file: string })[];
     moves: OpArgs['reconnectTracks']['moves'];
     leaves: { playlistId: string; contentId: string }[];
     places: { playlistId: string; rows: NewLink[] }[];
   };
+  fileSongs: {
+    files: FileMove[]; // moved right before the library is written
+    adds: NewSong[];
+    moves: { id: string; from: string; to: string }[]; // songs that rekordbox had already
+    newPlaylist: OpArgs['createPlaylist'] | null;
+    playlistId: string;
+    rows: NewLink[];
+  };
+  removeSongs: { files: FileMove[] };
 }
 
 export interface Op<T extends EditType = EditType> {
@@ -211,6 +225,29 @@ function removeTrack(c: Context, id: string, keepId: string) {
   for (const list of lists) renumberSongs(c, songs(c.db, list)); // only the ones rekordbox manages are left
 }
 
+function addSong(c: Context, { id, uuid, values, names }: NewSong) {
+  if (c.db.prepare('select 1 from djmdContent where FolderPath = ? collate nocase and rb_local_deleted = 0').get(values.FolderPath)) {
+    fail(`"${values.Title}" is already in the library.`);
+  }
+  insert(c, 'djmdContent', {
+    ...values, ...ownerValues(c.db), ID: id, MasterSongID: id, UUID: uuid,
+    ArtistID: names.artist && idOf(c, 'djmdArtist', names.artist),
+    AlbumID: names.album && idOf(c, 'djmdAlbum', names.album),
+    GenreID: names.genre && idOf(c, 'djmdGenre', names.genre),
+  });
+}
+
+/** Points a track at the new place of its file. */
+function relocate(c: Context, { id, from, to }: { id: string; from: string; to: string }) {
+  const t = getTrack(c.db, id);
+  if (t.FolderPath !== from) fail(`"${t.Title}" has been given another file since.`);
+  if (c.db.prepare('select 1 from djmdContent where FolderPath = ? and rb_local_deleted = 0').get(to)) fail(`The file for "${t.Title}" is used by another track now.`);
+  // Relocate in rekordbox 7.3 changes these same columns and also sets the file ID to 0.
+  c.db.prepare(`
+    update djmdContent set FolderPath = ?, rb_file_id = '0', rb_local_usn = ?, updated_at = ? where ID = ?`).run(to, c.usn, c.ts, t.ID);
+  return t;
+}
+
 const handlers: { [T in EditType]: (c: Context, args: OpArgs[T]) => void } = {
   createPlaylist(c, { id, uuid, name, parentId, folder }) {
     checkParent(c.db, parentId);
@@ -333,16 +370,9 @@ const handlers: { [T in EditType]: (c: Context, args: OpArgs[T]) => void } = {
 
   // moves: the track gets its file's new place. swaps: playlists use another track that has the same file.
   reconnectTracks(c, { moves, swaps }) {
-    const used = c.db.prepare('select 1 from djmdContent where FolderPath = ? and rb_local_deleted = 0');
-    // Relocate in rekordbox 7.3 changes these same columns and also sets the file ID to 0.
-    const move = c.db.prepare(`
-      update djmdContent set FolderPath = ?, rb_file_id = '0', rb_local_usn = ?, updated_at = ? where ID = ?`);
     for (const m of moves) {
-      const t = getTrack(c.db, m.id);
-      if (t.FolderPath !== m.from) fail(`"${t.Title}" has been given another file since.`);
-      if (used.get(m.to)) fail(`The file for "${t.Title}" is used by another track now.`);
+      const t = relocate(c, m);
       if (!fs.existsSync(m.file)) fail(`The file for "${t.Title}" is no longer at ${m.file}.`);
-      move.run(m.to, c.usn, c.ts, t.ID);
     }
     for (const { from, to } of swaps) useInstead(c, from, to);
   },
@@ -369,17 +399,9 @@ const handlers: { [T in EditType]: (c: Context, args: OpArgs[T]) => void } = {
   },
 
   syncSongs(c, { adds, moves, leaves, places }) {
-    const used = c.db.prepare('select 1 from djmdContent where FolderPath = ? collate nocase and rb_local_deleted = 0');
-    const owner = adds.length ? ownerValues(c.db) : {};
-    for (const { id, uuid, file, values, names } of adds) {
-      if (used.get(values.FolderPath)) fail(`"${values.Title}" is already in the library.`);
-      if (!fs.existsSync(file)) fail(`"${values.Title}" is no longer at ${file}.`);
-      insert(c, 'djmdContent', {
-        ...values, ...owner, ID: id, MasterSongID: id, UUID: uuid,
-        ArtistID: names.artist && idOf(c, 'djmdArtist', names.artist),
-        AlbumID: names.album && idOf(c, 'djmdAlbum', names.album),
-        GenreID: names.genre && idOf(c, 'djmdGenre', names.genre),
-      });
+    for (const { file, ...song } of adds) {
+      if (!fs.existsSync(file)) fail(`"${song.values.Title}" is no longer at ${file}.`);
+      addSong(c, song);
     }
     handlers.reconnectTracks(c, { moves, swaps: [] });
     for (const { playlistId, contentId } of leaves) {
@@ -389,10 +411,28 @@ const handlers: { [T in EditType]: (c: Context, args: OpArgs[T]) => void } = {
     }
     for (const place of places) handlers.addTracks(c, place);
   },
+
+  fileSongs(c, { files, adds, moves, newPlaylist, playlistId, rows }) {
+    const waiting = files.filter((f) => !hasMoved(f));
+    if (newPlaylist) handlers.createPlaylist(c, newPlaylist);
+    for (const song of adds) addSong(c, song);
+    for (const m of moves) relocate(c, m);
+    if (rows.length) handlers.addTracks(c, { playlistId, rows });
+    for (const { from, to } of waiting) noteMove(c.db, from, to);
+  },
+
+  // Only moves files, so the library stays as it is.
+  removeSongs(c, { files }) {
+    for (const { from, to } of files.filter((f) => !hasMoved(f))) noteMove(c.db, from, to);
+  },
 };
+
+/** The files that a change moves, right before the library is written. */
+export const filesOf = (op: Op): FileMove[] => (op.type === 'fileSongs' || op.type === 'removeSongs' ? (op as Op<'fileSongs' | 'removeSongs'>).args.files : []);
 
 /** Runs one operation inside the caller's transaction. Adds changed playlists to the `playlists` map. */
 export function runOp<T extends EditType>(db: Database, op: Op<T>, playlists: PlaylistChanges) {
+  if (op.type === 'removeSongs') return handlers[op.type]({ db, usn: 0, ts: op.ts, playlists }, op.args); // not a change to count
   const usn = db.prepare<[], number>(`
     update agentRegistry set int_1 = int_1 + 1 where registry_id = 'localUpdateCount' returning int_1`).pluck().get();
   if (usn == null || !Number.isInteger(usn)) fail("rekordbox's change counter was not found, so nothing was saved.");
@@ -402,6 +442,18 @@ export function runOp<T extends EditType>(db: Database, op: Op<T>, playlists: Pl
 /* ---- requests from the window -> operations ---- */
 
 const withIds = (ids: string[]): NewLink[] => ids.map((contentId) => ({ id: randomUUID(), uuid: randomUUID(), contentId }));
+
+/** Gives songs that share an artist, album or genre the same one. */
+function namer(db: Database) {
+  const known = { djmdArtist: new Map<string, Named>(), djmdAlbum: new Map<string, Named>(), djmdGenre: new Map<string, Named>() };
+  const named = (table: keyof typeof known, name: string): Named | null => {
+    if (!name) return null;
+    const old = known[table].get(name) ?? { id: newId(db, table), uuid: randomUUID(), name };
+    known[table].set(name, old);
+    return old;
+  };
+  return (tags: SongTags): NewSong['names'] => ({ artist: named('djmdArtist', tags.artist), album: named('djmdAlbum', tags.album), genre: named('djmdGenre', tags.genre) });
+}
 
 const builders: { [T in EditType]: (db: Database, input: EditInputs[T]) => [args: OpArgs[T], label: string] } = {
   createPlaylist(db, { name, parentId = 'root', folder = false }) {
@@ -550,13 +602,7 @@ const builders: { [T in EditType]: (db: Database, input: EditInputs[T]) => [args
   syncSongs(db, { songs }) {
     if (!Array.isArray(songs) || !songs.length) fail('Nothing is selected.');
     const { toLibrary } = driveMap(db);
-    const names = { djmdArtist: new Map<string, Named>(), djmdAlbum: new Map<string, Named>(), djmdGenre: new Map<string, Named>() };
-    const named = (table: keyof typeof names, name: string): Named | null => {
-      if (!name) return null;
-      const old = names[table].get(name) ?? { id: newId(db, table), uuid: randomUUID(), name };
-      names[table].set(name, old);
-      return old;
-    };
+    const namesOf = namer(db);
     const args: OpArgs['syncSongs'] = { adds: [], moves: [], leaves: [], places: [] };
     const placed = new Map<string, string[]>();
     for (const { song, tags } of songs) {
@@ -566,7 +612,7 @@ const builders: { [T in EditType]: (db: Database, input: EditInputs[T]) => [args
         id = newId(db, 'djmdContent');
         args.adds.push({
           id, uuid: randomUUID(), file: song.file, values: { FolderPath: target, ...songValues(song.file, tags) },
-          names: { artist: named('djmdArtist', tags.artist), album: named('djmdAlbum', tags.album), genre: named('djmdGenre', tags.genre) },
+          names: namesOf(tags),
         });
       }
       if (!id) return fail(`"${song.name}" could not be read.`);
@@ -582,6 +628,39 @@ const builders: { [T in EditType]: (db: Database, input: EditInputs[T]) => [args
       count.place && `put ${plural(count.place, 'song')} in the playlist of ${count.place === 1 ? 'its folder' : 'their folders'}`,
     ].filter(Boolean).join(', ');
     return [args, `Sync folders: ${parts}`];
+  },
+  fileSongs(db, { songs, folder, playlist }) {
+    if (!Array.isArray(songs) || !songs.length) fail('Nothing is selected.');
+    const { toLibrary } = driveMap(db);
+    const namesOf = namer(db);
+    const newPlaylist = 'name' in playlist ? builders.createPlaylist(db, playlist)[0] : null;
+    const playlistId = newPlaylist?.id ?? getTrackPlaylist(db, (playlist as { id: string }).id).ID;
+    const args: OpArgs['fileSongs'] = { files: [], adds: [], moves: [], newPlaylist, playlistId, rows: [] };
+    const has = db.prepare('select 1 from djmdSongPlaylist where PlaylistID = ? and ContentID = ? and rb_local_deleted = 0');
+    const ids: string[] = [];
+    for (const { from, to, contentId, tags } of songs) {
+      const values = songValues(from, tags, path.posix.basename(to));
+      args.files.push({ from, to, size: Number(values.FileSize) });
+      if (contentId) args.moves.push({ id: contentId, from: getTrack(db, contentId).FolderPath ?? '', to: toLibrary(to) });
+      else {
+        // Windows gives a file another ID on another drive. rekordbox itself writes 0 when it relocates a file.
+        const sameDrive = fold(rootOf(from) ?? '') === fold(rootOf(to) ?? '');
+        args.adds.push({
+          id: newId(db, 'djmdContent'), uuid: randomUUID(), names: namesOf(tags),
+          values: { ...values, FolderPath: toLibrary(to), ...(!sameDrive && { rb_file_id: '0' }) },
+        });
+      }
+      const id = contentId ?? args.adds.at(-1)!.id;
+      if (!has.get(playlistId, id)) ids.push(id);
+    }
+    args.rows = withIds(ids);
+    const [only] = songs;
+    return [args, `${newPlaylist ? 'Make a new folder and move' : 'Move'} ${songs.length === 1 ? `"${only!.tags.title}"` : plural(songs.length, 'song')} to ${folder}`];
+  },
+  removeSongs(_db, { songs }) {
+    if (!Array.isArray(songs) || !songs.length) fail('Nothing is selected.');
+    return [{ files: songs.map(({ from, to }) => ({ from, to, size: fs.statSync(from).size })) },
+      `Remove ${songs.length === 1 ? `"${path.posix.basename(songs[0]!.from)}"` : plural(songs.length, 'song')} from the inbox`];
   },
 };
 
