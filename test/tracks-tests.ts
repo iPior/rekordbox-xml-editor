@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Library, Track } from '../src/shared/library.ts';
 import { fitSelection, NOTHING, pickAll, pickRow } from '../src/shared/selection.ts';
-import { canReorder, indexTracks, listRows, NO_FILTERS, type Filters, type Sort, type View } from '../src/shared/tracks.ts';
+import { columnsOf, DEFAULTS, moveColumn, parseSettings, toggleColumn } from '../src/shared/settings.ts';
+import { canReorder, findPlaylists, indexTracks, listRows, NO_FILTERS, pathOf, type Filters, type Sort, type View } from '../src/shared/tracks.ts';
 
 const track = (id: string, t: Partial<Track> = {}): Track => ({
   id, title: null, artist: null, album: null, genre: null, key: null, bpm: null, length: null, rating: 0,
-  color: '0', comment: null, added: null, plays: 0, spotify: 0, ...t,
+  color: '0', comment: null, added: null, plays: 0, spotify: 0, folder: null, format: null, cover: null, ...t,
 });
 
 const lib: Library = {
@@ -90,4 +91,52 @@ test('a selection keeps only what is still in the list', () => {
   const fits = pickRow(NOTHING, rows, 2, {});
   assert.equal(fitSelection(fits, rows), fits);
   assert.deepEqual(fitSelection(s, []), { keys: new Set(), anchor: 0, cursor: 0 });
+});
+
+const nested: Library = {
+  ...lib,
+  playlists: [
+    { id: 'f', name: 'House', parentId: 'root', attribute: 1, seq: 1 },
+    { id: 'g', name: 'More', parentId: 'f', attribute: 1, seq: 2 },
+    { id: 'p', name: 'Tech House', parentId: 'f', attribute: 0, seq: 1 },
+    { id: 'q', name: 'Hard Techno', parentId: 'g', attribute: 0, seq: 1 },
+    { id: 'r', name: 'Techno', parentId: 'root', attribute: 0, seq: 2 },
+    { id: 's', name: 'Smart Tech', parentId: 'root', attribute: 4, seq: 3 },
+  ],
+  entries: [['p', 'a'], ['q', 'a'], ['q', 'b'], ['r', 'd']].map(([playlistId, contentId], i) => ({ id: `n${i}`, playlistId: playlistId!, contentId: contentId!, trackNo: 1 })),
+};
+
+test('a folder shows the tracks of everything inside it, each once', () => {
+  const show = (view: View) => listRows(nested, indexTracks(nested), view, NO_FILTERS, byTitle).map((r) => r.t.id).join('');
+  assert.equal(show({ kind: 'folder', id: 'f' }), 'ba');
+  assert.equal(show({ kind: 'folder', id: 'g' }), 'ba');
+  assert.equal(show({ kind: 'loose' }), 'c');
+  assert.deepEqual(pathOf(nested, { kind: 'playlist', id: 'q' }).map((p) => p.name), ['All tracks', 'House', 'More', 'Hard Techno']);
+  assert.deepEqual(pathOf(nested, { kind: 'loose' }).map((p) => p.name), ['All tracks', 'Not in any playlist']);
+});
+
+test('finding a playlist to move to', () => {
+  assert.deepEqual(findPlaylists(nested, ' tech').map((p) => [p.name, p.parent]), [['Tech House', 'House'], ['Techno', ''], ['Hard Techno', 'More']]);
+  assert.deepEqual(findPlaylists(nested, 'house').map((p) => p.id), ['p']); // not the folder
+  assert.deepEqual(findPlaylists(nested, ' '), []);
+});
+
+test('saved settings survive columns and views that no longer exist', () => {
+  assert.deepEqual(parseSettings(null), DEFAULTS);
+  assert.deepEqual(parseSettings('{oops'), DEFAULTS);
+  assert.deepEqual(parseSettings('[]'), DEFAULTS);
+  const s = parseSettings(JSON.stringify({ white: true, view: 'gone', order: ['key', 'gone', 'key', 'bpm'], list: ['gone', 'bpm', 'key'], compact: [] }));
+  assert.equal(s.white, true);
+  assert.equal(s.view, DEFAULTS.view);
+  assert.equal(new Set(s.order).size, DEFAULTS.order.length);
+  assert.deepEqual(columnsOf(s, 'list'), ['key', 'bpm']);
+  assert.deepEqual(columnsOf(s, 'compact'), []);
+  assert.deepEqual(parseSettings(JSON.stringify(s)), s);
+});
+
+test('choosing columns and their order', () => {
+  const s = toggleColumn(toggleColumn(DEFAULTS, 'list', 'artist'), 'list', 'format');
+  assert.deepEqual(columnsOf(s, 'list'), ['bpm', 'key', 'length', 'rating', 'folder', 'format']);
+  assert.deepEqual(columnsOf(moveColumn(s, 'key', -1), 'list').slice(0, 2), ['key', 'bpm']);
+  assert.equal(moveColumn(s, 'artist', -1), s); // already first
 });

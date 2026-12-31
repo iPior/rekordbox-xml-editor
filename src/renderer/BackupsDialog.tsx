@@ -36,7 +36,7 @@ export function BackupsDialog({ open, backups, hasPending, call, onClose, onDone
               {new Date(b.createdAt).toLocaleString()}
               <small>{`${b.reason} · ${Math.round(b.size / 1048576)} MB`}</small>
             </div>
-            <button disabled={busy} onClick={() => void restore(b.id)}>
+            <button className="line" disabled={busy} onClick={() => void restore(b.id)}>
               {sure !== b.id ? 'Restore' : hasPending ? 'Confirm: also drops pending changes' : 'Confirm restore'}
             </button>
           </li>
@@ -45,7 +45,7 @@ export function BackupsDialog({ open, backups, hasPending, call, onClose, onDone
       </ul>
       <p id="backup-error" className="error" role="alert">{error}</p>
       <footer>
-        <button id="open-backups" disabled={busy} onClick={() => void call('showBackups', undefined)}>Open folder</button>
+        <button id="open-backups" className="line" disabled={busy} onClick={() => void call('showBackups', undefined)}>Open folder</button>
         <span className="grow" />
         <button disabled={busy} onClick={onClose}>Close</button>
       </footer>

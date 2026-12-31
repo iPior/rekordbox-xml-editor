@@ -50,6 +50,23 @@ function names(song: Song, clean: (s: string, artistFirst: boolean) => string): 
   return [...out];
 }
 
+const titleOf = (s: Song) => letters(tidy(s.title ?? ''));
+
+/** File names can match when the titles don't: "Song.mp3" and "Song(1).mp3" may be the original and a remix. */
+function titlesFit(a: Song, b: Song): boolean {
+  const [x, y] = [a, b].map((s) => letters(tidy(s.artist ? s.title ?? '' : withoutTrackNumber(s.title ?? '')))) as [string, string];
+  return !x || !y || x.endsWith(y) || y.endsWith(x); // one of them can start with the artist
+}
+
+const artistWords = (s: Song) => new Set((s.artist ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+  .split(/[^\p{L}\p{N}]+/u).filter((w) => w && !['feat', 'ft', 'featuring', 'and', 'the'].includes(w)));
+
+/** The same artists in any order, or with some of them left out. */
+function artistsFit(a: Song, b: Song): boolean {
+  const [few, many] = [artistWords(a), artistWords(b)].sort((x, y) => x.size - y.size) as [Set<string>, Set<string>];
+  return few.size > 0 && [...few].every((w) => many.has(w));
+}
+
 /* ---- grouping ---- */
 
 class Groups {
@@ -88,21 +105,26 @@ function groupByName<T>(songs: T[], namesOf: (song: T) => string[]): T[][] {
   return [...out.values()].filter((g) => g.length > 1);
 }
 
+/** Joins the ones that fit and are nearly the same length. A clearly different length is another version. */
+function joinClose(groups: Groups, songs: Song[], fit: (a: Song, b: Song) => boolean) {
+  const sorted = songs.toSorted((a, b) => lengthOf(a) - lengthOf(b));
+  sorted.forEach((s, i) => {
+    for (let j = i - 1; j >= 0 && lengthOf(s) - lengthOf(sorted[j]!) <= CLOSE; j--) {
+      if (fit(s, sorted[j]!)) groups.join(s.id, sorted[j]!.id);
+    }
+  });
+}
+
 /** Tracks with the same name and nearly the same length, or with the very same file. */
 export function findCopies<T extends Song>(songs: T[]): T[][] {
   const groups = new Groups();
   for (const same of Map.groupBy(songs, (s) => s.path).values()) {
     for (const s of same) groups.join(s.id, same[0]!.id);
   }
-  for (const same of groupByName(songs, (s) => names(s, (n) => n))) {
-    same.sort((a, b) => lengthOf(a) - lengthOf(b));
-    same.forEach((s, i) => { // the same name but a clearly different length is another version
-      const last = same[i - 1];
-      if (last && lengthOf(s) - lengthOf(last) <= CLOSE) groups.join(s.id, last.id);
-    });
-  }
+  for (const same of groupByName(songs, (s) => names(s, (n) => n))) joinClose(groups, same, titlesFit);
+  const byTitle = Map.groupBy(songs.filter((s) => s.artist && titleOf(s)), titleOf);
+  for (const same of byTitle.values()) joinClose(groups, same, artistsFit);
   // Without an artist, the title alone is enough if only one artist has a song like that.
-  const byTitle = Map.groupBy(songs.filter((s) => s.artist), (s) => letters(tidy(s.title ?? '')));
   for (const s of songs) {
     if (s.artist || !lengthOf(s)) continue;
     const title = letters(tidy(s.title || withoutTrackNumber(stemOf(s.path))));
@@ -121,9 +143,14 @@ export function findVersions<T extends Song>(songs: T[]): T[][] {
 
 /* ---- which one to keep ---- */
 
-/** Best first: has its file, has cues, sounds better, is used more. */
+/** The My Tag that replaced tracks get, so they can be found and removed in rekordbox. */
+export const DUPLICATE_TAG = 'Duplicate';
+export const wasReplaced = (c: Copy) => c.tags.some((t) => t.toLowerCase() === DUPLICATE_TAG.toLowerCase());
+
+/** Best first: has its file, was not replaced before, has cues, sounds better, is used more. */
 export function compareCopies(a: Copy, b: Copy): number {
   return Number(a.fileMissing) - Number(b.fileMissing)
+    || Number(wasReplaced(a)) - Number(wasReplaced(b))
     || Number(b.cues.length > 0) - Number(a.cues.length > 0)
     || Number(b.lossless) - Number(a.lossless)
     || (a.lossless ? 0 : (b.bitrate ?? 0) - (a.bitrate ?? 0))
@@ -144,12 +171,16 @@ export function losesCues({ copies }: DuplicateGroup, choices: Choices): Copy[] 
   return copies.filter((c) => choices[c.id] === 'replace' && c.cues.some((cue) => !kept.has(cue)));
 }
 
-/** Copies start with the suggestion filled in, unless cue points would be lost. Versions are decided by hand. */
-export function suggest(group: DuplicateGroup, kind: 'copies' | 'versions'): Choices {
-  const [best, ...rest] = group.copies;
+/**
+ * Copies start with the suggestion filled in, unless cue points would be lost. Versions are decided by hand.
+ * Of the ones that were replaced before, only those go.
+ */
+export function suggest(group: DuplicateGroup, kind: 'copies' | 'versions' | 'replaced'): Choices {
+  const [best, ...others] = group.copies;
+  const rest = kind === 'replaced' ? others.filter(wasReplaced) : others;
   const leave: Choices = Object.fromEntries(group.copies.map((c) => [c.id, 'leave']));
   if (kind === 'versions' || !best || group.copies.some((c) => c.synced)) return leave;
-  const choices: Choices = { [best.id]: 'keep', ...Object.fromEntries(rest.map((c) => [c.id, 'replace'])) };
+  const choices: Choices = { ...leave, [best.id]: 'keep', ...Object.fromEntries(rest.map((c) => [c.id, 'replace'])) };
   return losesCues(group, choices).length ? leave : choices;
 }
 

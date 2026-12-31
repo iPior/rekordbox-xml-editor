@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type Ref } from 'react';
 import type { LibraryState, MyTag, Playlist } from '../shared/library.ts';
 import { isFolder, isPlaylist, isProtected, titleOf, type ListedTrack } from '../shared/tracks.ts';
+import { Cover } from './Cover.tsx';
 import { classes } from './classes.ts';
 import { Dot } from './Dot.tsx';
 import type { Edit } from './useLibrary.ts';
@@ -9,15 +10,14 @@ interface Props {
   lib: LibraryState;
   tracks: ListedTrack[]; // the selected ones
   tagsOf: Map<string, Set<string>>;
-  openPlaylist: Playlist | undefined;
-  onRemove: () => void;
+  onRemove: (() => void) | null; // null: not in a playlist they can be taken out of
   onNewTag: (category: MyTag) => void;
   edit: Edit;
 }
 
-export function Inspector({ lib, tracks, tagsOf, openPlaylist, onRemove, onNewTag, edit }: Props) {
+export function Inspector({ lib, tracks, tagsOf, onRemove, onNewTag, edit }: Props) {
   const [first] = tracks;
-  if (!first) return <p className="sub">Select tracks to edit their rating, colour, genre, comment and tags.</p>;
+  if (!first) return <p className="sub">Select tracks to edit their rating, color, genre, comment and tags.</p>;
 
   const contentIds = tracks.map((t) => t.id);
   const one = tracks.length === 1;
@@ -32,6 +32,7 @@ export function Inspector({ lib, tracks, tagsOf, openPlaylist, onRemove, onNewTa
 
   return (
     <>
+      {one && <Cover path={first.cover} size="l" />}
       <h2>{one ? titleOf(first) || 'Untitled' : `${tracks.length.toLocaleString()} tracks`}</h2>
       <div className="sub">{one ? [first.artist, first.album].filter(Boolean).join(' · ') : 'Edits apply to all of them.'}</div>
 
@@ -46,11 +47,11 @@ export function Inspector({ lib, tracks, tagsOf, openPlaylist, onRemove, onNewTa
         </div>
       </Group>
 
-      <Group label="Colour">
+      <Group label="Color">
         <div className="choices">
-          <button className={classes((color === '0' || color === '') && 'on')} onClick={() => setColor('0')}>None</button>
+          <button className={classes((color === '0' || color === '') && 'current')} onClick={() => setColor('0')}>None</button>
           {lib.colors.map((c) => (
-            <button key={c.id} className={classes(color === c.id && 'on')} title={c.name} aria-label={c.name} onClick={() => setColor(c.id)}>
+            <button key={c.id} className={classes(color === c.id && 'current')} title={c.name} aria-label={c.name} onClick={() => setColor(c.id)}>
               <Dot color={c.id} />
             </button>
           ))}
@@ -67,8 +68,8 @@ export function Inspector({ lib, tracks, tagsOf, openPlaylist, onRemove, onNewTa
       })}
 
       <AddToPlaylist playlists={lib.playlists} onAdd={(playlistId) => void edit('addTracks', { playlistId, contentIds })} />
-      {openPlaylist && isPlaylist(openPlaylist) && !isProtected(openPlaylist) && (
-        <div className="field"><button onClick={onRemove}>Remove from this playlist</button></div>
+      {onRemove && (
+        <div className="field"><button className="line" onClick={onRemove}>Remove from this playlist</button></div>
       )}
 
       <Group label="My Tags">

@@ -37,11 +37,19 @@ export function setup(t: TestContext) {
   db.exec(`
     create table djmdContent (ID text primary key, Title text, ArtistID text, AlbumID text, GenreID text, KeyID text,
       BPM integer, Length integer, Rating integer, ColorID text, Commnt text, StockDate text, DJPlayCount integer, FolderPath text, FileNameL text,
-      FileSize integer, FileType integer, BitRate integer, rb_file_id text, ${COMMON});
-    create table djmdProperty (DBID text primary key, BaseDBDrive text, CurrentDBDrive text);
-    create table djmdCue (ID text primary key, ContentID text, Kind integer, InMsec integer, ${COMMON});
+      FileSize integer, FileType integer, BitRate integer, SamplerTrackInfo integer default 0, ImagePath text, rb_file_id text,
+      FileNameS text, TrackNo integer, BitDepth integer, ReleaseYear integer, MasterDBID text, MasterSongID text, AnalysisDataPath text, DiscNo integer,
+      Subtitle text, SampleRate integer, Analysed integer, ReleaseDate text, DateCreated text, ContentLink integer, ModifiedByRBM text, HotCueAutoLoad text,
+      DeliveryControl text, DeliveryComment text, Lyricist text, ISRC text, SamplerPlayOffset integer, SamplerGain integer, VideoAssociate text,
+      LyricStatus integer, ServiceID integer, OrgFolderPath text, Reserved1 text, ExtInfo text, DeviceID text, ${COMMON});
+    create table djmdProperty (DBID text primary key, BaseDBDrive text, CurrentDBDrive text, DeviceID text);
+    create table djmdCue (ID text primary key, ContentID text, Kind integer, InMsec integer, Comment text, ${COMMON});
+    create table djmdSongHistory (ID text primary key, HistoryID text, ContentID text, TrackNo integer, ${COMMON});
+    create table djmdSongSampler (ID text primary key, SamplerID text, ContentID text, ${COMMON});
+    create table djmdMixerParam (ID text primary key, ContentID text, GainHigh integer, ${COMMON});
+    create table contentFile (ID text primary key, ContentID text, Path text, ${COMMON});
     create table djmdArtist (ID text primary key, Name text, ${COMMON});
-    create table djmdAlbum (ID text primary key, Name text, ${COMMON});
+    create table djmdAlbum (ID text primary key, Name text, Compilation integer, ${COMMON});
     create table djmdKey (ID text primary key, ScaleName text, ${COMMON});
     create table djmdGenre (ID text primary key, Name text, ${COMMON});
     create table djmdColor (ID text primary key, SortKey integer, Commnt text, ${COMMON});
@@ -101,7 +109,8 @@ export function withMusic(t: TestContext, files: Record<string, string>, tracks:
   const inLibrary = (name: string) => (process.platform === 'win32' ? `Q:/${music.slice(3)}/${name}` : `${music}/${name}`);
   const sql = (fn: (d: Database.Database) => void) => { const d = openDb(s.file); try { fn(d); } finally { d.close(); } };
   sql((d) => {
-    if (process.platform === 'win32') d.prepare('insert into djmdProperty values (?, ?, ?)').run('1', 'Q:/', music.slice(0, 3));
+    const drives = process.platform === 'win32' ? ['Q:/', music.slice(0, 3)] : [null, null];
+    d.prepare('insert into djmdProperty values (?, ?, ?, ?)').run('1', ...drives, 'this-computer');
     for (const [id, name, size] of tracks) {
       d.prepare('update djmdContent set FolderPath = ?, FileSize = ? where ID = ?').run(inLibrary(name), size, id);
     }

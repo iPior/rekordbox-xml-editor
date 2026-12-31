@@ -18,9 +18,11 @@ interface TrackRow {
 }
 type Located = TrackRow & { file: string };
 
-const SKIP = /^(\$RECYCLE\.BIN|System Volume Information|PIONEER|node_modules|AppData|\..*)$/i;
+/** Where the files of removed tracks go. */
+export const REMOVED = '_Removed';
+export const SKIP = /^(_Removed|\$RECYCLE\.BIN|System Volume Information|PIONEER|node_modules|AppData|\..*)$/i;
 
-function readDir(dir: string): fs.Dirent[] {
+export function readDir(dir: string): fs.Dirent[] {
   try {
     return fs.readdirSync(dir, { withFileTypes: true });
   } catch {

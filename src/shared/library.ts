@@ -15,6 +15,9 @@ export interface Track {
   added: string | null;
   plays: number | null;
   spotify: 0 | 1 | null;
+  folder: string | null; // name of the folder its file is in
+  format: string | null; // "MP3"
+  cover: string | null; // where rekordbox keeps the image, inside the library's own folder
 }
 
 export interface Playlist {
@@ -63,6 +66,7 @@ export interface Library {
 export interface LibraryState extends Library {
   pending: string[];
   libraryChanged: boolean;
+  filesLeft: number; // files of removed tracks that couldn't be moved yet
 }
 
 /** A file that matches a missing one. */
@@ -88,6 +92,54 @@ export interface MissingReport {
   offline: number; // tracks on drives that aren't connected
 }
 
+/** A music file whose place in the library doesn't match its folder. */
+export interface SyncSong {
+  file: string;
+  name: string;
+  kind: 'new' | 'moved' | 'place'; // not in the library, moved to this folder, or not in its playlist
+  contentId: string | null;
+  playlistId: string; // the one that goes with its folder
+  place: boolean; // whether it still has to be put in that playlist
+  leaves: { id: string; name: string }[]; // the playlist of the folder it was in, when it is taken out of that one
+  stays: string[]; // other playlists that a moved song stays in
+  was: string | null; // the folder a moved file was in
+  copy: string | null; // the folder of a track in the library with the same file name
+}
+
+export interface SyncFolder {
+  dir: string; // inside the music folder, '' for the music folder itself
+  name: string;
+  files: number;
+  added: number; // files that aren't in the library
+  duplicates: number; // left alone, because they were replaced by another copy
+  playlistId: string | null;
+  sure: boolean; // false when the playlist is only a guess
+  songs: SyncSong[];
+  waiting: { playlist: string; count: number }[]; // songs left alone, because they still have to be sorted
+  home: string; // the playlist folder a new playlist would go in
+}
+
+export interface SyncReport {
+  root: string | null; // the music folder
+  connected: boolean;
+  folders: SyncFolder[];
+  unsupported: number; // files of a kind that can't be added
+  leaving: { id: string; name: string; count: number; kept: boolean }[]; // playlists that songs were moved out of. `kept`: they stay in it
+}
+
+/** What a music file says about itself. */
+export interface SongTags {
+  title: string;
+  artist: string;
+  album: string;
+  genre: string;
+  comment: string;
+  isrc: string;
+  year: number;
+  trackNo: number;
+  length: number; // in seconds
+}
+
 /** One of several tracks that are the same song. */
 export interface Copy {
   id: string;
@@ -99,7 +151,7 @@ export interface Copy {
   lossless: boolean;
   bitrate: number | null;
   length: number | null;
-  cues: string[]; // one text per cue point, the same for the same cue
+  cues: string[]; // one text per cue point, the same for the same cue. Without the one rekordbox adds by itself
   rating: number | null;
   tags: string[];
   added: string | null;
@@ -116,4 +168,5 @@ export interface DuplicateReport {
   copies: DuplicateGroup[];
   versions: DuplicateGroup[];
   dismissed: DuplicateGroup[]; // marked as not duplicates
+  replaced: DuplicateGroup[]; // tracks that were replaced and are in no playlist, with the ones used instead
 }

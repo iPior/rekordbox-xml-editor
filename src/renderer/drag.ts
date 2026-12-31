@@ -3,9 +3,12 @@
 import { useState, type DragEvent } from 'react';
 import type { Playlist } from '../shared/library.ts';
 
-export type Drag =
-  | { kind: 'playlist'; playlist: Playlist }
-  | { kind: 'tracks'; ids: string[]; entries: string[] | null }; // entries: their places in the open playlist
+export interface TrackDrag {
+  kind: 'tracks';
+  ids: string[];
+  from: { playlistId: string; entryIds: string[] } | null; // their places in the open playlist
+}
+export type Drag = { kind: 'playlist'; playlist: Playlist } | TrackDrag;
 
 let current: Drag | null = null;
 
@@ -21,7 +24,8 @@ export function dragSource(what: () => Drag, label: () => string, effect: 'move'
   };
 }
 
-export function useDropTarget(accepts: (drag: Drag) => boolean, onDrop: (drag: Drag) => void) {
+/** `copies` says whether dropping would add instead of move, which shows in the mouse pointer. */
+export function useDropTarget(accepts: (drag: Drag) => boolean, onDrop: (drag: Drag, copy: boolean) => void, copies: (drag: Drag, ctrl: boolean) => boolean = () => false) {
   const [over, setOver] = useState(false);
   return {
     over,
@@ -29,13 +33,14 @@ export function useDropTarget(accepts: (drag: Drag) => boolean, onDrop: (drag: D
       onDragOver: (e: DragEvent) => {
         if (!current || !accepts(current)) return;
         e.preventDefault();
+        e.dataTransfer.dropEffect = copies(current, e.ctrlKey) ? 'copy' : 'move';
         setOver(true);
       },
       onDragLeave: () => setOver(false),
       onDrop: (e: DragEvent) => {
         e.preventDefault();
         setOver(false);
-        if (current && accepts(current)) onDrop(current);
+        if (current && accepts(current)) onDrop(current, copies(current, e.ctrlKey));
         current = null;
       },
     },

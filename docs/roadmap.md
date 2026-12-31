@@ -1,6 +1,7 @@
 # Roadmap
 
-Status: started 2026-12-30. Built but not yet checked in rekordbox: the scripts for 1, and 2.
+Status: started 2026-12-30. 1 is answered: folder sync can add new files itself. 2, 3 and moving tracks between
+playlists are built, but not yet checked in rekordbox.
 
 ## The rule
 
@@ -27,7 +28,8 @@ from the same songs, without downloading them again.
 - The app is open source, and features are picked by what I need. A Windows installer matters more than Mac support.
 - Every file on F is in exactly one subgenre folder. Tags are optional, for songs that fit more than one.
 - Different versions of a song (Original, Extended) are not duplicates. They are shown separately, to decide by hand.
-- The app never deletes music files.
+- The app never deletes music files. It only moves the files of removed duplicates to a `_Removed` folder next to the
+  music folder, to be emptied by hand.
 - A song's subgenre is the folder it is in. Filing a song does not change its genre in rekordbox.
 - Everything waits in the list of changes until it is applied, including moving files on F. Undo works the same
   everywhere. Songs stay in the inbox folder until then.
@@ -40,10 +42,16 @@ The app should feel like Windows File Explorer: minimal, compact and black and w
 
 - One frame for every screen: folder tree on the left, songs in the middle, player and status bar at the bottom.
 - Tabs along the top: Library, Inbox, Sets and Cleanup (duplicates, missing and leftover files). Settings is a button.
+  A tab only shows once it is built.
 - The tree holds the `Music` and `Sets` folders.
-- Greys only for lines and less important text. The selected row is inverted. Cover art keeps its colors.
-- Songs are filed by dragging them onto a folder in the tree, or by typing in "Move to".
-- Black or white is decided later.
+- Greys for lines, less important text, and the folder or view that is open. Only selected songs and waiting changes are
+  inverted. Cover art keeps its colors.
+- Songs are filed by dragging them onto a folder in the tree, or by typing in "Move to". That takes them out of the
+  playlist that is open. Holding Ctrl adds them without taking them out.
+- Starts in black. White is a setting.
+
+Built so far: the frame, Library with its four views, Cleanup without Leftover files, and Settings for the color and
+columns. The player bar comes with the audio player (8).
 
 Song lists have four views, like the View menu in Explorer:
 
@@ -54,28 +62,27 @@ Song lists have four views, like the View menu in Explorer:
 | Artwork | Small cover, title, artist |
 | Large | Big cover, title, artist |
 
-Duplicates is always a table, because comparing details is the point there. Reading cover art from the files is new.
-Songs without a cover get an empty square.
+Duplicates is always a table, because comparing details is the point there. Covers are the images rekordbox
+saved in the library's `share` folder. Songs without one get an empty square.
 
 ### Settings
 
-- Columns: which ones show in Compact and in List, and their order. Name always shows. Has a preview and a reset.
+- Columns: which ones show in Compact and in List, and their order. Name always shows. The list behind it is the preview.
 - The music folder and the inbox folder.
 - How far the skip buttons jump, and where in a song playback starts.
-- Black or white, later.
+- Black or white.
 
 BPM and key are blank in the inbox unless the file has them, because rekordbox has not analyzed those songs yet.
 
 ### Still open
 
-- Low priority: what the Details panel in Library shows. It starts closed. The list shows Folder instead of Genre.
 - Whether a set is built song by song, or from a big pile that is narrowed down.
 
 ## Queue
 
 | # | Feature | Can be built on Linux | Needs Windows |
 |---|---|---|---|
-| 1 | Test: add tracks without importing them in rekordbox | The two scripts | The test itself |
+| 1 | Test: add tracks without importing them in rekordbox | Done | Mostly done, see below |
 | 2 | Clean up duplicates | Yes | Check the result in rekordbox |
 | 3 | Folder sync | Yes | Check the result, first real sync |
 | 4 | Set builder | Yes | Quick check |
@@ -94,70 +101,85 @@ A made-up demo library would let the window be worked on without rekordbox. Usef
 **Question:** can the app add a new file to the library, so that rekordbox shows and analyzes it when it opens?
 This would remove the step of dragging the music folder into rekordbox before each sync.
 
-Not known yet: whether rekordbox analyzes a track that it did not import itself.
+**Answer: yes.** Tried on 2026-12-30 on the real library, with rekordbox 7.3.0. When rekordbox opened, it found the song
+and offered to analyze it. After pressing OK it had a BPM, key, waveform and cover.
 
-Needed first:
+What this means for folder sync:
 
-- a script that compares two copies of a library and lists every changed row
-- a script that adds one music file to a library
+- New files are added by the app. The only step in rekordbox is pressing OK for the analysis.
+- The app has to read the title, artist, album, genre, year and track number from the file, and create the artist, album and
+  genre when they are new. The analysis doesn't fill these in. It does add the cover.
+- A new song must have `ContentLink` 14, which means it isn't analyzed yet. `rb_file_id` is Windows' own ID for the file,
+  and `DateCreated` is the day the file was made.
+- About 1,000 music files on F are not in rekordbox, mostly in `House\Spotify`. Sync leaves a folder out until it has a
+  playlist.
 
-Both are in `scripts/`. The second one copies the settings rekordbox gave to a song it imported itself, and backs up
-the library first. It is a first version: compare its result with step 1 and adjust it before trusting step 3.
+Not checked yet: playing the song, Reload Tag, a cue after restarting rekordbox, and exporting it to USB.
+
+The scripts are in `scripts/`. The first one compares two copies of a library and lists every changed row. The second one
+adds one music file, and backs up the library first.
 
     bun run compare-libraries <folder before> <folder after>
-    bun run add-track <library folder> <music file> <ID or title of the imported song>
-
-Steps, with a full backup and never on the only copy of the library:
-
-1. Close rekordbox and copy the library. Turn auto analysis off, import one song in rekordbox, close it and compare
-   with the copy. This shows exactly what an import writes.
-2. Add a second song with the script, writing the same things.
-3. Turn auto analysis on and open rekordbox. Does the song show up, play, and get analyzed?
-4. If it is not analyzed, use Analyze by hand.
-5. Set a cue, restart rekordbox, and export to USB. Is everything still there?
-
-| Result | What sync does |
-|---|---|
-| Shown and analyzed | Adds new files itself. No step in rekordbox. |
-| Shown, not analyzed | Adds new files itself. Select them in rekordbox and analyze. |
-| Refused or damaged | The music folder is dragged into rekordbox first, then synced. |
+    bun run add-track <library folder> <music file>
 
 ## 2. Clean up duplicates
 
 - Show copies in groups, side by side: format, bitrate, cues, rating, tags, date added, playlists.
 - Suggest which to keep: the one with cues, then the better file (FLAC or WAV over MP3). It can be changed.
+- The "1.1Bars" cue that rekordbox adds by itself doesn't count as a cue. Its sampler sounds are left out.
+- Replace one song at a time, or all of them at once.
 - WAV files often have no artist or title inside, so the file name is compared too.
 - Playlists switch to the kept track, which also gets the other's tags and rating.
 - If both have cues, ask. Cues can't be merged.
-- Leftover tracks get a "Duplicate" My Tag, to find and remove them in rekordbox.
+- "Replace" gives the leftover track a "Duplicate" My Tag. The Replaced list shows the ones that are in no playlist, to
+  remove them later.
+- "Replace and remove" also takes it out of the library, with its cues. Its play history goes to the kept track.
+- When that is applied, its file moves to `_Removed`, in the same folders as before. Only files inside the music folder
+  are moved, and not if another track uses them. Restoring a backup puts them back.
+- Nothing is removed if the kept track's file can't be found. A file that is in use is tried again later.
 - "Other versions" is a separate section: keep all, pick one, or mark as not duplicates so they stop showing up.
 
-Built in the current window, under Duplicates. The new look comes later. To check on Windows:
+Built, under Cleanup. To check on Windows:
 
 1. Do the copies it finds make sense in the real library? Which ones does it miss, and what are they called?
 2. Replace a few, apply, and open rekordbox. Are the playlists, tags and rating right?
-3. Remove the tracks tagged Duplicate in rekordbox. Do the kept tracks still have everything?
+3. Replace and remove one song, and open rekordbox. Is the library fine, and does the kept track have everything? What
+   rekordbox itself changes when it removes a track was never compared, because no backup shows it.
 
 ## 3. Folder sync
 
-    F:\Music\House\Tech House\track.mp3   ->   Music > House > Tech House
+    F:\Music Library\House\Tech House\track.flac   ->   House > Tech House
 
-- F always wins. Only the `Music` folder in rekordbox is synced, never `Sets`.
-- Sync makes a list of changes to review, like any other edit.
+- F always wins. Playlists that have no folder, such as sets, are never changed.
+- Syncing makes one change to review, like any other edit. Each song can be unticked first.
+- A new file is added to the library, with the tags rekordbox would read from it, and to its folder's playlist.
 - A file moved to another subgenre: update the track's location and move it to the matching playlist. Cues and sets
   stay as they are.
-- A file that was deleted: report it, remove nothing.
-- The same song in two folders: report it as a duplicate.
+- A moved song leaves only the playlist of the folder it was in. It stays in every other playlist, because one song can be
+  in several. "Keep in playlist" makes songs stay in that one too, for playlists such as gigs.
+- When a folder has no music left, its songs stay in its playlist. So a folder can be cleared out without emptying it.
+- A song that isn't in its own folder's playlist is added to it, and stays where it is.
+- A file that was deleted: remove nothing. Cleanup lists it under Missing files.
+- A new file with the same name as a song in another folder starts unticked.
+- Replaced duplicates are left alone, also after they are removed in rekordbox. The first real sync put 11 of them back in
+  their playlists. Cleanup shows such songs at the top, to replace them again.
+- Songs in House / New are left alone until they are sorted by hand. Moving the file counts as sorting: the song is added
+  to the new folder's playlist, and stays in New. This goes for any playlist without a folder that is
+  next to playlists that have one.
 
-The playlists were kept in step by hand, so they don't fully match F. The first sync is a comparison:
+Which playlist goes with a folder:
 
-| Situation | Suggestion |
+| Situation | What happens |
 |---|---|
-| Playlist and folder match | Link them, change nothing |
-| Names are close | Ask if they are the same |
-| Song in the folder, not in the playlist | Add it |
-| Song in a different subgenre playlist than its folder | Move it to match F |
-| Playlist without a matching folder | Leave it and list it |
+| Same name, and they share songs | Linked |
+| Same name and place, and the playlist is empty | Linked |
+| Another name, but nearly all of the folder is in it | Linked as a guess. Its songs start unticked |
+| Anything else, such as `House\Spotify` | Nothing happens until a playlist is picked or made |
+
+Built, under its own Sync tab. The tab is not confirmed yet. Only MP3, FLAC, WAV and AIFF can be added, because there
+were no M4A files to check against.
+
+First real sync on 2026-12-30: 16 new songs, all analyzed by rekordbox. Still to check: a moved file keeps its cues.
 
 ## 4. Set builder
 

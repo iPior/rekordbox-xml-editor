@@ -1,6 +1,6 @@
 // Everything the window can ask for, and what it gets back.
 
-import type { DuplicateReport, LibraryState, MissingReport } from './library.ts';
+import type { DuplicateReport, LibraryState, MissingReport, SongTags, SyncReport, SyncSong } from './library.ts';
 
 /* ---- edits ---- */
 
@@ -15,13 +15,18 @@ export interface EditInputs {
   deletePlaylist: { id: string };
   addTracks: { playlistId: string; contentIds: string[] };
   removeTracks: { playlistId: string; entryIds: string[] };
+  /** Out of one playlist and into another, as one change. */
+  moveTracks: { playlistId: string; entryIds: string[]; toId: string };
   reorderTracks: { playlistId: string; entryIds: string[]; beforeId?: string | null };
   setTrackField: { contentIds: string[] } & TrackFieldChange;
   createTag: { name: string; categoryId: string };
   addTag: { tagId: string; contentIds: string[] };
   removeTag: { tagId: string; contentIds: string[] };
   reconnectTracks: { items: { id: string; path: string }[] };
-  mergeTracks: { groups: { keepId: string; replaceIds: string[] }[] };
+  /** `remove`: the replaced tracks also leave the library, and their files the music folder. */
+  mergeTracks: { groups: { keepId: string; replaceIds: string[] }[]; remove?: boolean };
+  /** The window asks for this with the `sync` action, which reads the tags. */
+  syncSongs: { songs: { song: SyncSong; tags: SongTags | null }[] };
 }
 
 export type EditType = keyof EditInputs;
@@ -55,6 +60,13 @@ export interface Actions {
   duplicates(): DuplicateReport;
   /** Remembered by this app right away. Not a change to the library. */
   markNotDuplicates(input: { ids: string[]; on: boolean }): void;
+  compareFolders(): SyncReport;
+  /** Which playlist goes with a folder: '' for none, null to find it by name. Remembered by this app right away, like the music folder. */
+  linkFolder(input: { dir: string; playlistId: string | null }): void;
+  /** Whether songs stay in a playlist when their file moves to another folder. Remembered by this app right away. */
+  keepInPlaylist(input: { playlistId: string; on: boolean }): void;
+  chooseMusicFolder(): void;
+  sync(input: { files: string[] }): void;
   undo(): Dropped;
   discard(): Dropped;
   apply(): BackupSummary;
@@ -62,6 +74,8 @@ export interface Actions {
   switchLibrary(input: { dir: string }): Dropped;
   chooseLibrary(): Dropped;
   showBackups(): void;
+  /** Makes the window's own frame match. */
+  setWhite(input: { white: boolean }): void;
 }
 
 export type ActionName = keyof Actions;

@@ -1,122 +1,130 @@
-import { useEffect, useMemo, useState } from 'react';
-import { choose, losesCues, mergeOf, suggest, type Choice, type Choices } from '../shared/duplicates.ts';
-import type { Copy, DuplicateGroup, DuplicateReport, LibraryState } from '../shared/library.ts';
-import { classes } from './classes.ts';
+import { useMemo, useState, type ReactNode } from 'react';
+import { choose, losesCues, mergeOf, suggest, wasReplaced, type Choice, type Choices } from '../shared/duplicates.ts';
+import type { Copy, DuplicateGroup, DuplicateReport } from '../shared/library.ts';
 import { useBusy } from './useBusy.ts';
-import { send, type Call, type Edit } from './useLibrary.ts';
+import type { Call, Edit } from './useLibrary.ts';
 
-type Tab = 'copies' | 'versions' | 'dismissed';
-const TABS: [tab: Tab, name: string, hint: string][] = [
-  ['copies', 'Copies', 'The same song more than once. A replaced track leaves your playlists, and gets the Duplicate tag so you can remove it in rekordbox. No music files are deleted.'],
-  ['versions', 'Other versions', 'Originals, extended mixes and remixes of one song. Nothing changes unless you choose it.'],
-  ['dismissed', 'Not duplicates', 'Songs you marked as different.'],
-];
+export type DuplicateList = 'copies' | 'versions' | 'replaced' | 'dismissed';
+const HINTS: Record<DuplicateList, string> = {
+  copies: 'The same song more than once. Replace switches your playlists to the one you keep. Replace and remove also takes the other out of rekordbox, and moves its file to a _Removed folder next to your music.',
+  versions: 'Originals, extended mixes and remixes of one song. Nothing changes unless you choose it.',
+  replaced: 'Already replaced, and in no playlist anymore. Remove takes them out of rekordbox, and moves their files to a _Removed folder next to your music.',
+  dismissed: 'Songs you marked as different.',
+};
 
 const count = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
 const time = (s: number | null) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '');
 const nameOf = (c: Copy) => c.file.slice(c.file.lastIndexOf('/') + 1);
-const folderOf = (c: Copy) => c.file.slice(0, c.file.lastIndexOf('/'));
+const folderOf = (c: Copy) => c.file.split('/').at(-2);
 
 interface Props {
-  lib: LibraryState;
+  report: DuplicateReport | null; // null: still looking
+  list: DuplicateList;
+  lists: ReactNode; // the buttons that switch between the lists
   call: Call;
   edit: Edit;
   say: (text: string, bad?: boolean) => void;
 }
 
-export function Duplicates({ lib, call, edit, say }: Props) {
-  const [report, setReport] = useState<DuplicateReport | null>(null);
-  const [tab, setTab] = useState<Tab>('copies');
+export function Duplicates({ report, list, lists, call, edit, say }: Props) {
   const [changed, setChanged] = useState(new Map<string, Choices>()); // group -> choices that differ from the suggestion
   const [busy, run] = useBusy();
 
-  useEffect(() => { // again after every edit and undo
-    let current = true;
-    void send('duplicates', undefined).then((reply) => {
-      if (!current) return;
-      if (reply.result) setReport(reply.result);
-      else say(reply.error ?? '', true);
-    });
-    return () => { current = false; };
-  }, [lib, say]);
-
-  const groups = report?.[tab] ?? [];
-  const choicesOf = (g: DuplicateGroup) => changed.get(g.key) ?? suggest(g, tab === 'copies' ? 'copies' : 'versions');
-  const merges = tab === 'dismissed' ? [] : groups.flatMap((g) => mergeOf(g, choicesOf(g)) ?? []);
+  const groups = report?.[list] ?? [];
+  const choicesOf = (g: DuplicateGroup) => changed.get(g.key) ?? suggest(g, list === 'dismissed' ? 'versions' : list);
+  const merges = list === 'dismissed' ? [] : groups.flatMap((g) => mergeOf(g, choicesOf(g)) ?? []);
   const replacing = merges.reduce((n, m) => n + m.replaceIds.length, 0);
+  const isBack = (g: DuplicateGroup) => g.copies.some(wasReplaced);
+  const again = list === 'copies' ? groups.filter(isBack).flatMap((g) => mergeOf(g, choicesOf(g)) ?? []) : [];
   const undecided = useMemo(() => report?.copies.filter((g) => !changed.has(g.key) && !g.copies.some((c) => c.synced) && !mergeOf(g, suggest(g, 'copies'))).length ?? 0, [report, changed]);
 
-  const replace = async () => {
-    if (await run(() => edit('mergeTracks', { groups: merges }))) say('Added to your changes. Review them to save to the library.');
+  const replace = async (groups: typeof merges, remove = false) => {
+    if (await run(() => edit('mergeTracks', { groups, remove }))) say('Added to your changes. Review them to save to the library.');
   };
   const mark = (g: DuplicateGroup, on: boolean) => void call('markNotDuplicates', { ids: g.copies.map((c) => c.id), on });
 
   return (
-    <section className="duplicates" aria-label="Duplicates">
+    <>
       <div className="bar">
-        {TABS.map(([key, name]) => (
-          <button key={key} className={classes(tab === key && 'on')} aria-pressed={tab === key} onClick={() => setTab(key)}>
-            {report ? `${name} (${report[key].length.toLocaleString()})` : name}
-          </button>
-        ))}
+        {lists}
         <span className="grow" />
-        {tab !== 'dismissed' && (
-          <button id="replace-duplicates" className="primary" disabled={busy || !replacing} onClick={() => void replace()}>
-            {`Replace ${count(replacing, 'track')}`}
+        {again.length > 0 && (
+          <button id="replace-again" className="line" disabled={busy} title="Only the songs at the top, which were replaced before but are back in a playlist"
+            onClick={() => void replace(again)}>{`Replace ${count(again.length, 'song')} again`}</button>
+        )}
+        {(list === 'copies' || list === 'versions') && (
+          <button id="replace-duplicates" className="line" disabled={busy || !replacing} onClick={() => void replace(merges)}>
+            {`Replace ${merges.length > 1 ? 'all ' : ''}${count(replacing, 'track')}`}
+          </button>
+        )}
+        {list !== 'dismissed' && (
+          <button id="remove-duplicates" className="line" disabled={busy || !replacing} onClick={() => void replace(merges, true)}>
+            {list === 'replaced' ? `Remove ${merges.length > 1 ? 'all ' : ''}${count(replacing, 'track')}` : 'Replace and remove'}
           </button>
         )}
       </div>
       <p className="hint">
-        {TABS.find(([key]) => key === tab)?.[2]}
-        {tab === 'copies' && undecided > 0 && ` ${undecided === 1 ? '1 song needs' : `${undecided.toLocaleString()} songs need`} you to choose.`}
+        {HINTS[list]}
+        {list === 'copies' && undecided > 0 && ` ${undecided === 1 ? '1 song needs' : `${undecided.toLocaleString()} songs need`} you to choose.`}
       </p>
-      <div className="scroll">
+      <div className="scroll duplicates">
         {groups.length > 0 ? (
           <table>
             <thead>
               <tr>
-                {tab !== 'dismissed' && <th className="choice" />}
-                <th>File</th><th>Format</th><th className="num">Bitrate</th><th className="num">Time</th><th className="num">Cues</th>
-                <th>Rating</th><th>My Tags</th><th>Added</th><th>Playlists</th>
+                {list !== 'dismissed' && <th className="choice" />}
+                <th className="file">File</th><th>Folder</th><th className="fits">Format</th><th className="fits num">Bitrate</th><th className="fits num">Time</th>
+                <th className="fits num">Cues</th><th className="date">Rating</th><th>My Tags</th><th className="date">Added</th><th>Playlists</th>
               </tr>
             </thead>
             {groups.map((g) => (
-              <Group key={g.key} group={g} choices={tab === 'dismissed' ? null : choicesOf(g)}
+              <Group key={g.key} group={g} choices={list === 'dismissed' ? null : choicesOf(g)} done={list === 'replaced'} busy={busy}
+                onReplace={(merge, remove) => void replace([merge], remove)}
                 onChoose={(id, choice) => setChanged(new Map(changed).set(g.key, choose(g, choicesOf(g), id, choice)))}
                 onMark={(on) => mark(g, on)} />
             ))}
           </table>
         ) : <div className="empty">{report ? 'Nothing here.' : 'Looking for duplicates…'}</div>}
       </div>
-    </section>
+    </>
   );
 }
 
 interface GroupProps {
   group: DuplicateGroup;
   choices: Choices | null; // null: marked as not duplicates
+  done: boolean; // replaced before, so there is only removing left
+  busy: boolean;
+  onReplace: (merge: { keepId: string; replaceIds: string[] }, remove: boolean) => void; // only this song
   onChoose: (id: string, choice: Choice) => void;
   onMark: (on: boolean) => void;
 }
 
-function Group({ group, choices, onChoose, onMark }: GroupProps) {
+function Group({ group, choices, done, busy, onReplace, onChoose, onMark }: GroupProps) {
+  const merge = choices && mergeOf(group, choices);
   const [first] = group.copies;
   const synced = group.copies.some((c) => c.synced);
   const lost = choices ? losesCues(group, choices).reduce((n, c) => n + c.cues.length, 0) : 0;
   const untouched = !choices || Object.values(choices).every((c) => c === 'leave');
   const cued = group.copies.filter((c) => c.cues.length).length;
   const warning = synced ? 'Managed by Cloud Library Sync, so it can\'t be changed here.'
+    : choices && !done && group.copies.some(wasReplaced) && !lost ? 'Replaced before, but back in a playlist.'
     : lost ? `${count(lost, 'cue point')} will be left behind, because cue points can't be moved.`
       : choices && untouched && cued > 1 ? 'More than one has cue points, and they can\'t be combined. Choose which to keep.' : '';
   return (
     <tbody>
       <tr>
-        <th colSpan={10} scope="rowgroup">
+        <th colSpan={11} scope="rowgroup">
           <div>
-            <span>{[first?.title || (first && nameOf(first)), first?.artist].filter(Boolean).join(' – ')}</span>
+            <strong>{first?.title || (first && nameOf(first))}</strong>
+            <span className="dim">{first?.artist}</span>
             {warning && <small className="warning">{warning}</small>}
             <span className="grow" />
-            <button onClick={() => onMark(!!choices)}>{choices ? 'Not duplicates' : 'Show again'}</button>
+            {choices && !done && <button className="line" disabled={busy || !merge} onClick={() => merge && onReplace(merge, false)}>Replace</button>}
+            {choices && (
+              <button className="line" disabled={busy || !merge} onClick={() => merge && onReplace(merge, true)}>{done ? 'Remove' : 'Replace and remove'}</button>
+            )}
+            {!done && <button onClick={() => onMark(!!choices)}>{choices ? 'Not duplicates' : 'Show again'}</button>}
           </div>
         </th>
       </tr>
@@ -127,23 +135,23 @@ function Group({ group, choices, onChoose, onMark }: GroupProps) {
               <select aria-label={`What to do with ${nameOf(c)}`} value={choices[c.id]} disabled={synced}
                 onChange={(e) => onChoose(c.id, e.target.value as Choice)}>
                 <option value="keep" disabled={c.fileMissing}>Keep</option>
-                <option value="replace">Replace</option>
+                <option value="replace">{done ? 'Remove' : 'Replace'}</option>
                 <option value="leave">Leave as is</option>
               </select>
             </td>
           )}
-          <td className="file" title={c.file}>
-            <div>{nameOf(c)}{c.fileMissing && <span className="warning"> (file missing)</span>}</div>
-            <small><bdi>{folderOf(c)}</bdi></small>
+          <td title={c.file}>
+            {nameOf(c)}{c.fileMissing && <span className="warning"> (file missing)</span>}
           </td>
+          <td className="dim" title={c.file}>{folderOf(c)}</td>
           <td>{c.format}</td>
           <td className="num">{c.bitrate}</td>
           <td className="num">{time(c.length)}</td>
           <td className="num">{c.cues.length || ''}</td>
-          <td className="stars">{'★'.repeat(c.rating ?? 0)}</td>
-          <td className="list" title={c.tags.join(', ')}>{c.tags.join(', ')}</td>
+          <td>{'★'.repeat(c.rating ?? 0)}</td>
+          <td title={c.tags.join(', ')}>{c.tags.join(', ')}</td>
           <td>{c.added?.slice(0, 10)}</td>
-          <td className="list" title={c.playlists.join(', ')}>{c.playlists.join(', ')}</td>
+          <td title={c.playlists.join(', ')}>{c.playlists.join(', ')}</td>
         </tr>
       ))}
     </tbody>

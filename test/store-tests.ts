@@ -4,8 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import nodeTest, { type TestContext } from 'node:test';
 import { openDb } from '../src/main/db.ts';
+import { readCover } from '../src/main/covers.ts';
 import { addTrack } from '../scripts/add-track.ts';
 import { compareLibraries } from '../scripts/compare-libraries.ts';
+import { readTags } from '../src/main/tags.ts';
 import { setup, T0, withMusic, XML } from './made-up-library.ts';
 
 // run.js splits the tests over several processes: SHARD is "index/total".
@@ -48,6 +50,46 @@ test('adding, removing and reordering keeps track numbers in sequence', (t) => {
   assert.equal(order('11'), '453');
   assert.deepEqual(store.state().entries.filter((e) => e.playlistId === '11').map((e) => e.trackNo), [1, 2, 3]);
   assert.throws(() => store.edit('addTracks', { playlistId: '11', contentIds: ['5'] }), /Already in/);
+});
+
+test('moving tracks takes them out of one playlist and into another as one change', async (t) => {
+  const { store, order, live } = setup(t);
+  store.edit('addTracks', { playlistId: '12', contentIds: ['2'] });
+  store.edit('moveTracks', { playlistId: '11', entryIds: ['s1', 's2', 's3'], toId: '12' }); // 2 is already there
+  assert.equal(order('11'), '4');
+  assert.equal(order('12'), '213');
+  assert.equal(store.pending.at(-1)?.label, 'Move 3 tracks from "Inside" to "Top"');
+  store.undo();
+  assert.equal(order('11'), '1234');
+  assert.equal(order('12'), '2');
+  store.edit('moveTracks', { playlistId: '11', entryIds: ['s4'], toId: '12' });
+  await store.apply();
+  assert.deepEqual(live(`select ContentID c, TrackNo n from djmdSongPlaylist where PlaylistID = '12' order by TrackNo`).map((r) => [r.c, r.n]), [['2', 1], ['4', 2]]);
+  assert.throws(() => store.edit('moveTracks', { playlistId: '11', entryIds: ['s1'], toId: '11' }), /Already in/);
+  assert.throws(() => store.edit('moveTracks', { playlistId: '11', entryIds: ['s4'], toId: '12' }), /no longer in the playlist/);
+  assert.throws(() => store.edit('moveTracks', { playlistId: '11', entryIds: ['s1'], toId: '10' }), /not a regular playlist/);
+  assert.throws(() => store.edit('moveTracks', { playlistId: '11', entryIds: ['s1'], toId: '200000' }), /managed by rekordbox/);
+});
+
+test('covers come from the library folder, and nothing else in it can be read', async (t) => {
+  const { store, file } = setup(t);
+  const library = path.dirname(file);
+  const dir = path.join(library, 'share/PIONEER/Artwork/a1/b-2');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'artwork.jpg'), 'big');
+  fs.writeFileSync(path.join(dir, 'artwork_s.jpg'), 'small');
+  const read = async (url: string) => (await readCover(library, url))?.data.toString();
+  assert.equal(await read('cover://l/PIONEER/Artwork/a1/b-2/artwork.jpg'), 'big');
+  assert.equal(await read('cover://s/PIONEER/Artwork/a1/b-2/artwork.jpg'), 'small');
+  assert.equal(await read('cover://m/PIONEER/Artwork/a1/b-2/artwork.jpg'), 'big'); // there is no medium one
+  assert.equal(await read('cover://l/PIONEER/Artwork/a1/gone/artwork.jpg'), undefined);
+  assert.equal(await read('cover://l/PIONEER/Artwork/../../../master.db'), undefined);
+  assert.equal(await read('cover://l/PIONEER/Artwork/%2e%2e/%2e%2e/master.db'), undefined);
+  store.db!.exec(`update djmdContent set ImagePath = '/PIONEER/Artwork/a1/b-2/artwork.jpg', FolderPath = 'F:/Music/Tech House/a.b.flac' where ID = '1'`);
+  store.db!.exec(`update djmdContent set FolderPath = 'spotify:track:x' where ID = '2'`);
+  const tracks = new Map(store.state().tracks.map((x) => [x.id, [x.cover, x.folder, x.format]]));
+  assert.deepEqual(tracks.get('1'), ['/PIONEER/Artwork/a1/b-2/artwork.jpg', 'Tech House', 'FLAC']);
+  assert.deepEqual(tracks.get('2'), [null, null, null]);
 });
 
 test('playlist changes also update masterPlaylists6.xml and leave the rest of it alone', async (t) => {
@@ -310,6 +352,24 @@ test('replacing a duplicate moves its playlists, tags and rating to the kept tra
   assert.equal(store.duplicates().copies.length, 0);
 });
 
+test('cues that rekordbox adds by itself and sounds from its sampler are left out of duplicates', (t) => {
+  const { store, sql } = withDuplicates(t);
+  const cues = () => store.duplicates().copies.map((g) => g.copies.map((c) => [c.id, c.cues]));
+  sql((d) => d.exec(`
+    insert into djmdCue (ID, ContentID, Kind, InMsec, Comment, created_at, updated_at) values
+      ('q1', '1', 0, 40, '1.1Bars', '${T0}', '${T0}'), ('q2', '5', 0, 90, '1.1Bars', '${T0}', '${T0}')`));
+  store.refresh();
+  assert.deepEqual(cues(), [[['5', []], ['1', []]]]); // the FLAC, and nothing to choose
+  sql((d) => d.exec(`
+    insert into djmdCue (ID, ContentID, Kind, InMsec, Comment, created_at, updated_at) values
+      ('q3', '1', 0, 5000, null, '${T0}', '${T0}'), ('q4', '1', 1, 40, '1.1Bars', '${T0}', '${T0}')`));
+  store.refresh();
+  assert.deepEqual(cues(), [[['1', ['0@5000', '1@40']], ['5', []]]]); // other cues still count
+  sql((d) => d.exec("update djmdContent set SamplerTrackInfo = 369 where ID = '5'"));
+  store.refresh();
+  assert.deepEqual(cues(), []);
+});
+
 test('the kept track keeps its own rating, and the Duplicate tag is made once', (t) => {
   const { store } = withDuplicates(t);
   store.edit('setTrackField', { contentIds: ['5'], field: 'rating', value: 2 });
@@ -366,13 +426,281 @@ test('comparing two libraries lists what was added, changed and removed, and tou
   assert.deepEqual(compareLibraries(libraryDir, libraryDir), []);
 });
 
-test('a track added by the script is like the example, without what belongs to that song', (t) => {
-  const { store, libraryDir, music, inLibrary, live } = withMusic(t, { 'a/New Song.wav': 'sound' }, []);
+/** The start of a FLAC file: 44100 Hz, and what it says about the song. */
+function flac(seconds: number, title: string, more: string[] = ['ARTIST=Someone']) {
+  const block = (kind: number, data: Buffer) => Buffer.concat([Buffer.from([kind, 0, data.length >> 8, data.length & 255]), data]);
+  const text = (s: string) => { const size = Buffer.alloc(4); size.writeUInt32LE(Buffer.byteLength(s)); return Buffer.concat([size, Buffer.from(s)]); };
+  const info = Buffer.alloc(34);
+  info.writeUIntBE(44100 << 4, 10, 3);
+  info.writeUInt32BE(44100 * seconds, 14);
+  const tags = [...more, `TITLE=${title}`];
+  const many = Buffer.from([tags.length, 0, 0, 0]);
+  return Buffer.concat([Buffer.from('fLaC'), block(0, info), block(0x84, Buffer.concat([text('maker'), many, ...tags.map(text)]))]);
+}
+
+test('a track added by the script looks like one rekordbox has not analyzed yet', (t) => {
+  const { store, libraryDir, music, inLibrary, live } = withMusic(t, { 'a/New Song.wav': 'sound', 'a/file.flac': '' }, []);
   store.close();
   const file = path.join(music, 'a/New Song.wav');
-  const id = addTrack(libraryDir, file, 'Track 1');
-  assert.deepEqual(live(`select Title t, BPM b, Commnt c, FolderPath p, FileSize s, FileType f, rb_local_usn u from djmdContent where ID = '${id}'`),
-    [{ t: 'New Song', b: 0, c: '', p: inLibrary('a/New Song.wav'), s: 5, f: 11, u: 101 }]);
-  assert.throws(() => addTrack(libraryDir, file, 'Track 1'), /already in the library/);
-  assert.throws(() => addTrack(libraryDir, file, 'Nope'), /No tracks have/);
+  const id = addTrack(libraryDir, file);
+  assert.deepEqual(live(`select Title t, BPM b, Commnt c, FolderPath p, FileSize s, FileType f, rb_file_id i, rb_local_usn u from djmdContent where ID = '${id}'`),
+    [{ t: 'New Song', b: 0, c: '', p: inLibrary('a/New Song.wav'), s: 5, f: 11, i: String(fs.statSync(file, { bigint: true }).ino), u: 101 }]);
+  assert.deepEqual(live(`select Analysed a, ContentLink c, AnalysisDataPath p, KeyID k, ArtistID r, MasterDBID m, DeviceID d, Length l from djmdContent where ID = '${id}'`),
+    [{ a: 0, c: 14, p: '', k: '0', r: null, m: '1', d: 'this-computer', l: 0 }]);
+  assert.throws(() => addTrack(libraryDir, file), /already in the library/);
+  const other = path.join(music, 'a/file.flac');
+  fs.writeFileSync(other, flac(158, 'Żółć (Mix)'));
+  assert.deepEqual(live(`select Title t, Length l from djmdContent where ID = '${addTrack(libraryDir, other)}'`), [{ t: 'Żółć (Mix)', l: 158 }]);
+});
+
+/** "Inside" (11) and "Other" are next to each other, and so is "New", for songs that still have to be sorted. */
+function withFolders(t: TestContext) {
+  const s = withMusic(t, {
+    'Inside/a.mp3': 'a', 'Inside/d.mp3': 'd', 'Inside/e.mp3': 'e', 'Other/b.mp3': 'moved', 'Other/c.mp3': 'c', 'Loose/x.mp3': 'x', 'Inside/song.m4a': 'm',
+  }, [['1', 'Inside/a.mp3', 1], ['2', 'Inside/b.mp3', 5], ['3', 'Other/c.mp3', 1], ['4', 'Inside/d.mp3', 1], ['5', 'Inside/e.mp3', 1]]);
+  fs.writeFileSync(path.join(s.music, 'Inside/new.flac'), flac(200, 'Fresh', ['ARTIST=Żabson', 'ARTIST=Someone', 'ALBUM=Record', 'GENRE=House', 'DATE=2024-05-01', 'TRACKNUMBER=3', 'ISRC=X1']));
+  s.sql((d) => {
+    const add = d.prepare(`insert into djmdPlaylist (ID, Seq, Name, Attribute, ParentID, created_at, updated_at) values (?, ?, ?, 0, '10', '${T0}', '${T0}')`);
+    add.run('13', 2, 'Other');
+    add.run('14', 3, 'New');
+    d.prepare(`insert into djmdSongPlaylist (ID, PlaylistID, ContentID, TrackNo, created_at, updated_at) values ('n1', '14', '5', 1, '${T0}', '${T0}')`).run();
+  });
+  s.store.refresh();
+  const at = (name: string) => `${s.music}/${name}`;
+  const folder = (dir: string) => s.store.compareFolders().folders.find((f) => f.dir === dir)!;
+  return { ...s, at, folder };
+}
+
+test('folders are compared with the playlists that go with them, and nothing is changed', (t) => {
+  const { store, folder, at, music } = withFolders(t);
+  assert.deepEqual([store.compareFolders().root, store.compareFolders().unsupported], [music, 1]);
+  assert.deepEqual([folder('Inside').playlistId, folder('Other').playlistId, folder('Loose').playlistId], ['11', '13', null]);
+  assert.deepEqual(folder('Inside').songs.map((s) => [s.file, s.kind]), [[at('Inside/new.flac'), 'new']]);
+  assert.deepEqual(folder('Inside').waiting, [{ playlist: 'New', count: 1 }]);
+  assert.deepEqual(folder('Other').songs.map((s) => [s.name, s.kind, s.contentId, s.leaves.map((p) => p.name)]),
+    [['b.mp3', 'moved', '2', ['Inside']], ['c.mp3', 'place', '3', []]]);
+  assert.deepEqual([folder('Loose').added, folder('Loose').songs, folder('Loose').home], [1, [], '10']);
+  assert.equal(store.pending.length, 0);
+});
+
+test('syncing adds new songs, follows moved files and leaves songs that wait to be sorted', async (t) => {
+  const { store, at, order, live, inLibrary, xml } = withFolders(t);
+  await store.sync([at('Inside/new.flac'), at('Other/b.mp3'), at('Other/c.mp3')]);
+  assert.deepEqual(store.state().pending, ['Sync folders: add 1 new song, follow 1 moved file, put 1 song in the playlist of its folder']);
+  await store.apply();
+  const [song] = live(`select c.*, a.Name artist, al.Name album from djmdContent c join djmdArtist a on a.ID = c.ArtistID join djmdAlbum al on al.ID = c.AlbumID where c.Title = 'Fresh'`);
+  assert.deepEqual([song?.artist, song?.album, song?.GenreID, song?.ReleaseYear, song?.TrackNo, song?.ISRC, song?.Length, song?.ContentLink, song?.FolderPath, song?.MasterSongID],
+    ['Żabson Someone', 'Record', '50', 2024, 3, 'X1', 200, 14, inLibrary('Inside/new.flac'), song?.ID]);
+  assert.equal(order('11'), `134${song?.ID}`); // 3 is in both, which can be on purpose
+  assert.equal(order('13'), '23');
+  assert.equal(order('14'), '5');
+  assert.equal(live("select FolderPath p from djmdContent where ID = '2'")[0]?.p, inLibrary('Other/b.mp3'));
+  assert.notEqual(xml(), XML);
+  assert.deepEqual(store.compareFolders().folders.flatMap((f) => f.songs), []);
+  await assert.rejects(store.sync([at('Inside/new.flac')]), /folders have changed/);
+});
+
+test('songs with the same new artist share it, and undo takes everything back', async (t) => {
+  const { store, music, at, folder } = withFolders(t);
+  fs.writeFileSync(path.join(music, 'Inside/two.flac'), flac(100, 'Two', ['ARTIST=Żabson Someone']));
+  const before = JSON.stringify(store.state().tracks);
+  await store.sync([at('Inside/new.flac'), at('Inside/two.flac')]);
+  assert.equal(store.db?.prepare("select count(*) from djmdArtist where Name = 'Żabson Someone'").pluck().get(), 1);
+  store.undo();
+  assert.equal(JSON.stringify(store.state().tracks), before);
+  assert.equal(folder('Inside').songs.length, 2);
+});
+
+test('a folder goes with the playlist that was picked, or with none', (t) => {
+  const { store, folder, music } = withFolders(t);
+  store.linkFolder('Loose', '12');
+  assert.deepEqual(folder('Loose').songs.map((s) => [s.name, s.playlistId]), [['x.mp3', '12']]);
+  store.linkFolder('Other', '');
+  assert.deepEqual([folder('Other').playlistId, folder('Other').songs], [null, []]);
+  store.linkFolder('Loose', null);
+  assert.equal(folder('Loose').playlistId, null);
+  store.edit('createPlaylist', { name: 'Loose', parentId: folder('Loose').home });
+  assert.equal(folder('Loose').songs.length, 1);
+  store.setMusicFolder(path.join(music, 'Inside'));
+  assert.deepEqual(store.compareFolders().folders.map((f) => [f.dir, f.name]), [['', 'Inside']]);
+  store.setMusicFolder(path.join(music, 'nowhere'));
+  assert.equal(store.compareFolders().connected, false);
+});
+
+test('nothing is saved if a new file disappears before applying', async (t) => {
+  const { store, at, live } = withFolders(t);
+  await store.sync([at('Inside/new.flac')]);
+  fs.rmSync(at('Inside/new.flac'));
+  await assert.rejects(store.apply(), /was not touched.*no longer at/);
+  assert.equal(live("select count(*) n from djmdContent where Title = 'Fresh'")[0]?.n, 0);
+});
+
+test('tags are read from MP3 and WAV files, and damaged ones fall back to the file name', (t) => {
+  const { music } = withFolders(t);
+  const size = (n: number) => [(n >> 21) & 127, (n >> 14) & 127, (n >> 7) & 127, n & 127];
+  const frame = (name: string, data: Buffer) => Buffer.concat([Buffer.from(name), Buffer.from([...size(data.length), 0, 0]), data]);
+  const frames = Buffer.concat([
+    frame('TIT2', Buffer.concat([Buffer.from([1, 0xff, 0xfe]), Buffer.from('Żółć', 'utf16le')])),
+    frame('TPE1', Buffer.from('\x03One\0Two')), frame('TRCK', Buffer.from('\x034/12')),
+  ]);
+  const id3 = Buffer.concat([Buffer.from('ID3\x04\0\0'), Buffer.from(size(frames.length)), frames]);
+  const audio = Buffer.alloc(160_000); // ten seconds at 128 kbps
+  audio.set([0xff, 0xfb, 0x90, 0]);
+  const read = (name: string, data: Buffer) => {
+    fs.writeFileSync(path.join(music, name), data);
+    const { title, artist, trackNo, length } = readTags(path.join(music, name));
+    return [title, artist, trackNo, length];
+  };
+  assert.deepEqual(read('t.mp3', Buffer.concat([id3, audio])), ['Żółć', 'One Two', 4, 10]);
+  const block = (name: string, data: Buffer) => { const n = Buffer.alloc(4); n.writeUInt32LE(data.length); return Buffer.concat([Buffer.from(name), n, data]); };
+  const format = Buffer.alloc(16);
+  format.writeUInt32LE(1000, 8);
+  assert.deepEqual(read('t.wav', Buffer.concat([Buffer.from('RIFF\0\0\0\0WAVE'), block('fmt ', format), block('data', Buffer.alloc(5000)), block('id3 ', id3)])), ['Żółć', 'One Two', 4, 5]);
+  assert.deepEqual(read('cut off.flac', flac(5, 'Lost').subarray(0, 60)), ['cut off', '', 0, 0]);
+  assert.deepEqual(read('empty.mp3', Buffer.alloc(0)), ['empty', '', 0, 0]);
+});
+
+test('syncing leaves replaced duplicates alone, also after they are removed in rekordbox', async (t) => {
+  const { store, folder, at, sql, live } = withFolders(t);
+  store.edit('mergeTracks', { groups: [{ keepId: '1', replaceIds: ['4'] }] });
+  assert.deepEqual([folder('Inside').duplicates, folder('Inside').songs.map((s) => s.name)], [1, ['new.flac']]);
+  await store.sync([at('Inside/new.flac')]);
+  await store.apply();
+  assert.equal(store.state().entries.some((e) => e.playlistId === '11' && e.contentId === '4'), false);
+  assert.equal(live("select count(*) n from djmdContent where ID = '4'")[0]?.n, 1);
+  sql((d) => d.exec("delete from djmdContent where ID = '4'; delete from djmdSongMyTag where ContentID = '4'"));
+  store.refresh();
+  assert.deepEqual([folder('Inside').duplicates, folder('Inside').songs, folder('Inside').added], [1, [], 0]);
+  store.setMusicFolder(store.compareFolders().root!);
+  assert.equal(folder('Inside').duplicates, 1);
+});
+
+test('a replaced duplicate that is back in a playlist shows up again, and can be replaced once more', (t) => {
+  const { store, order } = withDuplicates(t);
+  store.edit('mergeTracks', { groups: [{ keepId: '5', replaceIds: ['1'] }] });
+  assert.equal(store.duplicates().copies.length, 0);
+  store.edit('addTracks', { playlistId: '11', contentIds: ['1'] });
+  const [group] = store.duplicates().copies;
+  assert.deepEqual(group?.copies.map((c) => c.id), ['5', '1']);
+  store.edit('mergeTracks', { groups: [{ keepId: '5', replaceIds: ['1'] }] });
+  assert.equal(order('11').includes('1'), false);
+  assert.equal(store.duplicates().copies.length, 0);
+});
+
+test('replacing and removing takes the track out of the library and its file out of the music folder', async (t) => {
+  const { store, live, order, music, sql, inLibrary } = withDuplicates(t);
+  sql((d) => d.exec(`
+    insert into djmdCue (ID, ContentID, Kind, InMsec, Comment, created_at, updated_at) values ('q1', '1', 0, 40, '1.1Bars', '${T0}', '${T0}');
+    insert into djmdSongHistory (ID, HistoryID, ContentID, TrackNo, created_at, updated_at) values ('h1', 'h', '1', 1, '${T0}', '${T0}');
+    insert into djmdMixerParam (ID, ContentID, created_at, updated_at) values ('p1', '1', '${T0}', '${T0}'), ('p2', '5', '${T0}', '${T0}');
+    insert into contentFile (ID, ContentID, created_at, updated_at) values ('f1', '1', '${T0}', '${T0}')`));
+  store.refresh();
+  store.setMusicFolder(music);
+  store.edit('mergeTracks', { groups: [{ keepId: '5', replaceIds: ['1'] }], remove: true });
+  assert.deepEqual(store.state().pending, ['Replace and remove a duplicate of "Song"']);
+  assert.equal(store.state().tracks.some((x) => x.id === '1'), false);
+  assert.equal(store.state().myTags.some((x) => x.name === 'Duplicate'), false);
+  assert.equal(store.compareFolders().folders.find((f) => f.dir === 'a')?.added, 0); // its file isn't a new song
+  assert.equal(fs.existsSync(path.join(music, 'a/one.mp3')), true); // nothing happens before applying
+  const { id } = await store.apply();
+  assert.equal(order('11'), '5234');
+  assert.equal(order('12'), '53');
+  assert.deepEqual(live('select ID i, Rating r from djmdContent where ID in (1, 5)'), [{ i: '5', r: 4 }]);
+  assert.deepEqual(live('select ContentID c from djmdSongHistory'), [{ c: '5' }]);
+  for (const table of ['djmdCue', 'contentFile', 'djmdSongPlaylist', 'djmdSongMyTag']) {
+    assert.deepEqual(live(`select 1 from ${table} where ContentID = '1'`), [], table);
+  }
+  assert.deepEqual(live('select ID i from djmdMixerParam'), [{ i: 'p2' }]);
+  const removed = path.join(path.dirname(music), '_Removed/a/one.mp3');
+  assert.deepEqual([fs.existsSync(path.join(music, 'a/one.mp3')), fs.readFileSync(removed, 'utf8')], [false, '1']);
+  assert.equal(fs.existsSync(path.join(music, 'b/one.flac')), true);
+  assert.equal(store.state().filesLeft, 0);
+
+  fs.writeFileSync(path.join(music, 'a/one.mp3'), 'another'); // a later download with that name is a new song
+  assert.equal(store.compareFolders().folders.find((f) => f.dir === 'a')?.added, 1);
+  fs.rmSync(path.join(music, 'a/one.mp3'));
+  await store.restore(id); // the track is back, and so is its file
+  assert.deepEqual(live("select FolderPath f from djmdContent where ID = '1'"), [{ f: inLibrary('a/one.mp3') }]);
+  assert.deepEqual([fs.readFileSync(path.join(music, 'a/one.mp3'), 'utf8'), fs.existsSync(removed)], ['1', false]);
+});
+
+test('songs replaced earlier have their own list, to remove them', async (t) => {
+  const { store, music } = withDuplicates(t);
+  store.setMusicFolder(music);
+  assert.deepEqual(store.duplicates().replaced, []);
+  store.edit('mergeTracks', { groups: [{ keepId: '5', replaceIds: ['1'] }] });
+  await store.apply();
+  assert.deepEqual([store.duplicates().copies.length, store.duplicates().replaced.map((g) => g.copies.map((c) => c.id))], [0, [['5', '1']]]);
+  store.edit('mergeTracks', { groups: [{ keepId: '5', replaceIds: ['1'] }], remove: true });
+  assert.deepEqual(store.duplicates().replaced, []);
+  await store.apply();
+  assert.equal(fs.existsSync(path.join(music, 'a/one.mp3')), false);
+});
+
+test('a file stays when another track uses it, and nothing is removed when the kept file is gone', async (t) => {
+  const { store, music, sql, inLibrary, live } = withDuplicates(t);
+  store.setMusicFolder(music);
+  fs.writeFileSync(path.join(music, 'a/three.mp3'), '3');
+  sql((d) => {
+    const set = d.prepare('update djmdContent set FolderPath = ? where ID = ?');
+    set.run(inLibrary('a/one.mp3'), '4');
+    set.run(inLibrary('a/three.mp3'), '3');
+  });
+  store.refresh();
+  store.edit('mergeTracks', { groups: [{ keepId: '5', replaceIds: ['1'] }], remove: true });
+  await store.apply();
+  assert.equal(fs.existsSync(path.join(music, 'a/one.mp3')), true);
+  store.setMusicFolder(`${music}/b`);
+  store.edit('mergeTracks', { groups: [{ keepId: '5', replaceIds: ['3'] }], remove: true });
+  await store.apply();
+  assert.equal(fs.existsSync(path.join(music, 'a/three.mp3')), true); // outside the music folder
+  store.setMusicFolder(music);
+  assert.equal(store.compareFolders().folders.find((f) => f.dir === 'a')?.duplicates, 1);
+  store.edit('mergeTracks', { groups: [{ keepId: '5', replaceIds: ['2'] }], remove: true });
+  fs.rmSync(path.join(music, 'b/one.flac'));
+  await assert.rejects(store.apply(), /was not touched.*can't be found, so its duplicate stays/);
+  assert.equal(live("select 1 from djmdContent where ID = '2'").length, 1);
+  assert.equal(fs.existsSync(path.join(music, 'a/two.mp3')), true);
+});
+
+test('a file that can\'t be moved is tried again later, and never taken for a new song', async (t) => {
+  const { store, music } = withDuplicates(t);
+  store.setMusicFolder(music);
+  const blocked = path.join(path.dirname(music), '_Removed');
+  fs.writeFileSync(blocked, ''); // a file where the folder should come
+  store.edit('mergeTracks', { groups: [{ keepId: '5', replaceIds: ['1'] }], remove: true });
+  await store.apply();
+  const added = () => store.compareFolders().folders.find((f) => f.dir === 'a')?.added;
+  assert.deepEqual([store.state().filesLeft, fs.existsSync(path.join(music, 'a/one.mp3')), added()], [1, true, 0]);
+  fs.rmSync(blocked);
+  store.refresh();
+  assert.deepEqual([store.state().filesLeft, fs.existsSync(path.join(blocked, 'a/one.mp3')), added()], [0, true, 0]);
+});
+
+test('a moved song leaves only the playlist of the folder it was in', async (t) => {
+  const { store, folder, at, order } = withFolders(t);
+  const song = () => folder('Other').songs.find((s) => s.name === 'b.mp3')!;
+  store.linkFolder('Loose', '12'); // "Top" goes with a folder too
+  store.edit('addTracks', { playlistId: '12', contentIds: ['2'] });
+  store.edit('addTracks', { playlistId: '14', contentIds: ['2'] }); // and it is in "New"
+  assert.deepEqual([song().place, song().leaves.map((p) => p.name), song().stays], [true, ['Inside'], ['Top', 'New']]);
+  assert.deepEqual(store.compareFolders().leaving, [{ id: '11', name: 'Inside', count: 1, kept: false }]);
+  await store.sync([at('Other/b.mp3')]);
+  assert.deepEqual([order('11'), order('12'), order('13'), order('14')], ['134', '2', '2', '52']);
+  assert.deepEqual(store.compareFolders().leaving, []);
+});
+
+test('moved songs stay in a playlist that is kept, or that has no folder with music anymore', async (t) => {
+  const { store, folder, at, order } = withFolders(t);
+  const song = () => folder('Other').songs.find((s) => s.name === 'b.mp3')!;
+  store.keepInPlaylist('11', true);
+  assert.deepEqual([song().leaves, song().stays, store.compareFolders().leaving[0]?.kept], [[], ['Inside'], true]);
+  store.keepInPlaylist('11', false);
+  assert.deepEqual(song().leaves.map((p) => p.id), ['11']);
+  for (const name of ['a.mp3', 'd.mp3', 'e.mp3', 'new.flac']) fs.renameSync(at(`Inside/${name}`), at(`Other/${name}`));
+  store.linkFolder('Other', '13');
+  assert.deepEqual([song().leaves, song().stays, song().was], [[], ['Inside'], 'Inside']);
+  await store.sync(folder('Other').songs.filter((s) => s.kind === 'moved').map((s) => s.file));
+  assert.equal(order('11'), '1234');
+  assert.equal([...order('13')].sort().join(''), '1245');
 });

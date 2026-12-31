@@ -1,38 +1,52 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import type { MissingReport, Playlist } from '../shared/library.ts';
+import type { Playlist } from '../shared/library.ts';
 import { fitSelection, NOTHING } from '../shared/selection.ts';
-import { canReorder, defaultSort, indexTracks, isFiltering, isFolder, isProtected, listRows, NO_FILTERS, type Filters, type Row, type Sort, type View } from '../shared/tracks.ts';
+import { columnsOf } from '../shared/settings.ts';
+import {
+  canReorder, defaultSort, entriesIn, indexTracks, isFiltering, isFolder, isPlaylist, isProtected, listRows, NO_FILTERS, pathOf,
+  type Filters, type Row, type Sort, type View,
+} from '../shared/tracks.ts';
 import { AskDialog, type Question } from './AskDialog.tsx';
 import { BackupsDialog } from './BackupsDialog.tsx';
-import { Duplicates } from './Duplicates.tsx';
-import { FilterBar } from './FilterBar.tsx';
-import { Header, Notices } from './Header.tsx';
+import { classes } from './classes.ts';
+import { Cleanup } from './Cleanup.tsx';
+import type { TrackDrag } from './drag.ts';
 import { Inspector } from './Inspector.tsx';
-import { MissingDialog } from './MissingDialog.tsx';
+import { MoveTo } from './MoveTo.tsx';
+import { Notices } from './Notices.tsx';
 import { PendingDialog } from './PendingDialog.tsx';
 import { PlaylistMenu, type MenuState } from './PlaylistMenu.tsx';
 import { PlaylistTree } from './PlaylistTree.tsx';
-import { TrackHead, TrackList } from './TrackList.tsx';
-import { send, useLibrary } from './useLibrary.ts';
+import { SettingsDialog } from './SettingsDialog.tsx';
+import { Sync } from './Sync.tsx';
+import { Toolbar } from './Toolbar.tsx';
+import { TrackList } from './TrackList.tsx';
+import { useLibrary } from './useLibrary.ts';
+import { useSettings } from './useSettings.ts';
 
 const ALL: View = { kind: 'all' };
 const NO_ROWS: Row[] = [];
+const SCREENS = [['library', 'Library'], ['sync', 'Sync'], ['cleanup', 'Cleanup']] as const;
+type Screen = (typeof SCREENS)[number][0];
+
+const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
 
 export function App() {
   const { lib, libraries, backups, toast, say, call, edit } = useLibrary();
+  const [settings, changeSettings] = useSettings();
+  const [screen, setScreen] = useState<Screen>('library');
   const [wantedView, setWantedView] = useState(ALL);
   const [sort, setSort] = useState<Sort>(defaultSort(ALL));
   const [wantedFilters, setFilters] = useState(NO_FILTERS);
   const [wantedSelection, setSelection] = useState(NOTHING);
   const [scrollKey, setScrollKey] = useState(0);
-  const [dialog, setDialog] = useState<'pending' | 'backups' | null>(null);
-  const [missing, setMissing] = useState<MissingReport | null>(null);
+  const [dialog, setDialog] = useState<'pending' | 'backups' | 'settings' | null>(null);
   const [question, setQuestion] = useState<Question | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const searchBox = useRef<HTMLInputElement>(null);
 
   // An edit or another library can take away what was open, filtered on or selected.
-  const view = lib && wantedView.kind === 'playlist' && !lib.playlists.some((p) => p.id === wantedView.id) ? ALL : wantedView;
+  const view = lib && 'id' in wantedView && !lib.playlists.some((p) => p.id === wantedView.id) ? ALL : wantedView;
   if (view !== wantedView) setWantedView(view);
   const keys = useMemo(() => [...new Set(lib?.tracks.map((t) => t.key).filter((k) => !!k) as string[])]
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [lib]);
@@ -48,7 +62,23 @@ export function App() {
   // A playlist can hold the same track twice.
   const tracks = useMemo(() => [...new Map(selectedRows.map((r) => [r.t.id, r.t])).values()], [selectedRows]);
 
+  const openPlaylist = view.kind === 'playlist' ? lib?.playlists.find((p) => p.id === view.id) : undefined;
+  const editable = openPlaylist && isPlaylist(openPlaylist) && !isProtected(openPlaylist) ? openPlaylist.id : null;
+  // The folder is left out where it would say the same on every row.
+  const manyFolders = useMemo(() => {
+    if (!lib || !index || !('id' in view)) return true;
+    const entries = view.kind === 'folder' ? entriesIn(lib, view.id) : lib.entries.filter((e) => e.playlistId === view.id);
+    return new Set(entries.map((e) => index.byId.get(e.contentId)?.folder)).size > 1;
+  }, [lib, index, view]);
+  const columns = columnsOf(settings, settings.view === 'compact' ? 'compact' : 'list').filter((c) => c !== 'folder' || manyFolders);
+
+  const path = lib ? pathOf(lib, view) : [];
+  const place = path.at(-1)?.name ?? '';
+  const current = libraries.find((l) => l.current);
+  const changes = lib?.pending.length ?? 0;
+
   const openView = (next: View) => {
+    setScreen('library');
     setWantedView(next);
     setSort(defaultSort(next));
     setSelection(NOTHING);
@@ -59,26 +89,36 @@ export function App() {
     setScrollKey((n) => n + 1);
   };
   const chooseLibrary = (dir: string | null) => {
+    setDialog(null);
     setWantedView(ALL);
     setSelection(NOTHING);
     void (dir == null ? call('chooseLibrary', undefined) : call('switchLibrary', { dir }));
   };
   const removeSelected = () => {
-    if (view.kind === 'playlist') void edit('removeTracks', { playlistId: view.id, entryIds: selectedRows.map((r) => r.key) });
+    if (editable) void edit('removeTracks', { playlistId: editable, entryIds: selectedRows.map((r) => r.key) });
   };
 
-  const closeDialogs = () => {
-    setDialog(null);
-    setMissing(null);
+  /** Puts tracks in a playlist, and takes them out of the open one unless they are only being added. */
+  const file = async ({ ids, from }: TrackDrag, playlistId: string, copy: boolean) => {
+    const name = lib?.playlists.find((p) => p.id === playlistId)?.name ?? '';
+    if (!from || copy) {
+      if (await edit('addTracks', { playlistId, contentIds: ids })) say(`Added to "${name}".`);
+      return;
+    }
+    // The next track gets selected, so a whole list can be filed one after another.
+    const moving = new Set(from.entryIds);
+    const start = rows.findIndex((r) => moving.has(r.key));
+    const next = rows.slice(start).find((r) => !moving.has(r.key)) ?? rows.findLast((r) => !moving.has(r.key));
+    if (!await edit('moveTracks', { ...from, toId: playlistId })) return;
+    say(`Moved ${plural(ids.length, 'track')} to "${name}".`);
+    const at = rows.filter((r) => !moving.has(r.key)).findIndex((r) => r.key === next?.key);
+    setSelection(next ? { keys: new Set([next.key]), anchor: at, cursor: at } : NOTHING);
   };
+
+  const closeDialogs = () => setDialog(null);
   const done = (message: string) => {
     closeDialogs();
     say(message);
-  };
-  const showMissing = async () => {
-    const reply = await send('missing', undefined);
-    if (reply.result) setMissing(reply.result);
-    else say(reply.error ?? '', true);
   };
 
   const askForNew = (folder: boolean, parentId?: string) => setQuestion({
@@ -104,7 +144,7 @@ export function App() {
   const onShortcut = useEffectEvent((e: KeyboardEvent) => {
     const command = e.ctrlKey || e.metaKey;
     if (!lib || !command || document.querySelector('dialog[open]')) return;
-    if (e.key === 'f') {
+    if (e.key === 'f' && screen === 'library') {
       e.preventDefault();
       searchBox.current?.select();
     }
@@ -117,56 +157,94 @@ export function App() {
     return () => document.removeEventListener('keydown', listen);
   }, []);
 
-  const emptyText = !lib ? 'No library is open. Connect the drive it is on, or choose a folder above.'
+  const emptyText = !lib ? 'No library is open. Connect the drive it is on, or choose a folder in Settings.'
     : isFiltering(filters) ? 'No tracks match these filters.'
       : view.kind === 'playlist' ? 'This playlist is empty. Drag tracks onto its name to add them.' : 'Nothing here.';
 
-  const changes = lib?.pending.length ?? 0;
   return (
     <>
-      <Header libraries={libraries} onChoose={chooseLibrary}>
-        <button id="show-missing" disabled={!lib} onClick={() => void showMissing()}>Missing files</button>
-        <button id="show-backups" disabled={!lib} onClick={() => setDialog('backups')}>Backups</button>
-        <button id="show-pending" disabled={!lib} className={changes ? 'primary' : ''} onClick={() => setDialog('pending')}>
-          {changes ? `Review ${changes} change${changes === 1 ? '' : 's'}` : 'No changes'}
+      <header>
+        <div role="tablist" aria-label="Screens">
+          {SCREENS.map(([key, name]) => (
+            <button key={key} role="tab" aria-selected={screen === key} onClick={() => setScreen(key)}>{name}</button>
+          ))}
+        </div>
+        <span className="grow" />
+        <button id="undo" disabled={!changes} title={lib?.pending.at(-1)} onClick={() => void call('undo', undefined)}>Undo</button>
+        <button id="show-pending" disabled={!changes} className={classes(changes > 0 && 'primary')} onClick={() => setDialog('pending')}>
+          {changes ? `Review ${plural(changes, 'change')}` : 'No changes'}
         </button>
-      </Header>
+        <button id="show-settings" onClick={() => setDialog('settings')}>Settings</button>
+      </header>
+      <div className="bar">
+        <nav id="path" aria-label="Path">
+          {screen !== 'library' ? <span>{SCREENS.find(([key]) => key === screen)?.[1]}</span> : path.map((p, i) => [
+            i > 0 && <span key={`${p.name} ${i}`} className="dim" aria-hidden="true">›</span>,
+            <button key={i} onClick={() => openView(p.view)}>{p.name}</button>,
+          ])}
+        </nav>
+        {screen === 'library' && (
+          <input id="search" type="search" placeholder={place ? `Search ${place}` : 'Search'} aria-label="Search" title="Title, artist, album, genre, comment and tags"
+            ref={searchBox} value={filters.search} onChange={(e) => changeFilters({ ...filters, search: e.target.value })} />
+        )}
+      </div>
       <Notices lib={lib} libraries={libraries} onReload={() => void call('refresh', undefined)} />
       <main>
-        <nav aria-label="Playlists">
-          {lib ? <PlaylistTree lib={lib} view={view} onView={openView} onMenu={showMenu} edit={edit} /> : <div id="tree" />}
+        <nav id="side" aria-label="Playlists">
+          {lib ? <PlaylistTree lib={lib} view={screen === 'library' ? view : null} onView={openView} onMenu={showMenu} edit={edit}
+            onFile={(drag, id, copy) => void file(drag, id, copy)} /> : <div id="tree" />}
           <div className="new">
             <button id="new-playlist" disabled={!lib} onClick={() => askForNew(false)}>New playlist</button>
             <button id="new-folder" disabled={!lib} onClick={() => askForNew(true)}>New folder</button>
           </div>
         </nav>
-        {lib && view.kind === 'duplicates' ? <Duplicates lib={lib} call={call} edit={edit} say={say} /> : <>
-        <section className="tracks">
-          <FilterBar filters={filters} keys={keys} searchBox={searchBox} onChange={changeFilters}
-            count={lib ? `${rows.length.toLocaleString()} track${rows.length === 1 ? '' : 's'}` : ''} />
-          {lib ? <TrackHead sort={sort} onSort={setSort} /> : <div id="head" className="row head" />}
-          <TrackList rows={rows} selection={selection} onSelect={setSelection} emptyText={emptyText} scrollKey={scrollKey}
-            inPlaylist={view.kind === 'playlist'} reorderable={canReorder(view, sort, filters)} onRemove={removeSelected}
-            onRate={(value) => void edit('setTrackField', { contentIds: tracks.map((t) => t.id), field: 'rating', value })}
-            onReorder={(entryIds, beforeId) => {
-              if (view.kind === 'playlist') void edit('reorderTracks', { playlistId: view.id, entryIds, beforeId });
-            }} />
+        <section className="screen" aria-label="Library" hidden={screen !== 'library'}>
+          <Toolbar filters={filters} keys={keys} settings={settings} onFilter={changeFilters} onSettings={changeSettings}>
+            {lib && (
+              <MoveTo lib={lib} from={editable} disabled={!tracks.length} onPick={(id, copy) => void file({
+                kind: 'tracks', ids: tracks.map((t) => t.id), from: editable ? { playlistId: editable, entryIds: selectedRows.map((r) => r.key) } : null,
+              }, id, copy)} />
+            )}
+          </Toolbar>
+          <div className="split-view">
+            <TrackList rows={rows} view={settings.view} columns={columns} sort={sort} onSort={setSort} selection={selection} onSelect={setSelection}
+              emptyText={emptyText} scrollKey={scrollKey} numbered={view.kind === 'playlist'} playlistId={editable}
+              reorderable={!!editable && canReorder(view, sort, filters)} onRemove={removeSelected}
+              onRate={(value) => void edit('setTrackField', { contentIds: tracks.map((t) => t.id), field: 'rating', value })}
+              onReorder={(entryIds, beforeId) => { if (editable) void edit('reorderTracks', { playlistId: editable, entryIds, beforeId }); }} />
+            {settings.details && (
+              <aside id="inspector" aria-label="Details">
+                {lib && index && (
+                  <Inspector lib={lib} tracks={tracks} tagsOf={index.tagsOf} onRemove={editable ? removeSelected : null} edit={edit}
+                    onNewTag={(category) => setQuestion({
+                      title: `New tag in ${category.name}`,
+                      onAnswer: (name) => void edit('createTag', { name, categoryId: category.id }),
+                    })} />
+                )}
+              </aside>
+            )}
+          </div>
         </section>
-        <aside id="inspector" aria-label="Selected tracks">
-          {lib && index && (
-            <Inspector lib={lib} tracks={tracks} tagsOf={index.tagsOf} onRemove={removeSelected} edit={edit}
-              onNewTag={(category) => setQuestion({
-                title: `New tag in ${category.name}`,
-                onAnswer: (name) => void edit('createTag', { name, categoryId: category.id }),
-              })}
-              openPlaylist={view.kind === 'playlist' ? lib.playlists.find((p) => p.id === view.id) : undefined} />
-          )}
-        </aside>
-        </>}
+        {lib && <Sync key={`sync ${current?.dir}`} active={screen === 'sync'} lib={lib} call={call} edit={edit} say={say} />}
+        {lib && <Cleanup key={current?.dir} active={screen === 'cleanup'} lib={lib} call={call} edit={edit} say={say} />}
       </main>
+      <footer id="status">
+        {lib && screen === 'library' && (
+          <>
+            <span id="count">{plural(rows.length, 'track')}</span>
+            {selection.keys.size > 0 && <span>{`${selection.keys.size.toLocaleString()} selected`}</span>}
+          </>
+        )}
+        <span className="grow" />
+        {lib && screen === 'library' && (
+          <span>{editable ? 'Drag tracks onto a playlist to move them. Hold Ctrl to keep them here too.' : 'Drag tracks onto a playlist to add them.'}</span>
+        )}
+        <span>{current?.dir}</span>
+      </footer>
       <PendingDialog open={dialog === 'pending'} lib={lib} libraries={libraries} call={call} onClose={closeDialogs} onDone={done} />
       <BackupsDialog open={dialog === 'backups'} backups={backups} hasPending={changes > 0} call={call} onClose={closeDialogs} onDone={done} />
-      <MissingDialog report={missing} edit={edit} onClose={closeDialogs} onDone={done} />
+      <SettingsDialog open={dialog === 'settings'} settings={settings} libraries={libraries} canRestore={!!lib} onChange={changeSettings}
+        onLibrary={chooseLibrary} onBackups={() => setDialog('backups')} onClose={() => setDialog((d) => (d === 'settings' ? null : d))} />
       <AskDialog question={question} onClose={() => setQuestion(null)} />
       <PlaylistMenu menu={menu} onClose={closeMenu} />
       <datalist id="genres">{lib?.genres.map((g) => <option key={g} value={g} />)}</datalist>

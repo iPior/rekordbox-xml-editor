@@ -1,11 +1,14 @@
 // Which tracks a view shows, and in what order.
 
-import type { Library, Playlist, Track } from './library.ts';
+import type { Entry, Library, Playlist, Track } from './library.ts';
+import type { ColumnKey } from './settings.ts';
 
 export const isPlaylist = (p: Playlist) => p.attribute === 0;
 export const isFolder = (p: Playlist) => p.attribute === 1;
 /** Playlists that rekordbox manages itself. */
 export const isProtected = (p: Playlist) => p.id === '100000' || p.id === '200000';
+
+const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
 export const titleOf = (t: Track) => t.title || (t.spotify ? 'Spotify track' : '');
 
@@ -20,9 +23,10 @@ export interface TrackIndex {
   tagsOf: Map<string, Set<string>>; // track -> its tag IDs
 }
 
-export type View = { kind: 'all' | 'loose' | 'duplicates' } | { kind: 'playlist'; id: string };
+/** A folder shows every track of the playlists inside it, once. */
+export type View = { kind: 'all' | 'loose' } | { kind: 'playlist' | 'folder'; id: string };
 
-export type SortKey = 'no' | 'title' | 'artist' | 'bpm' | 'key' | 'genre' | 'rating' | 'color' | 'comment' | 'tags' | 'length';
+export type SortKey = 'no' | 'title' | ColumnKey;
 export interface Sort {
   key: SortKey;
   dir: 1 | -1;
@@ -60,6 +64,40 @@ export function indexTracks(lib: Library): TrackIndex {
   return { tracks, byId: new Map(tracks.map((t) => [t.id, t])), tagsOf };
 }
 
+/** The entries of every playlist inside a folder, however deep. */
+export function entriesIn(lib: Library, folderId: string): Entry[] {
+  const children = Map.groupBy(lib.playlists, (p) => p.parentId);
+  const inside = new Set<string>();
+  const walk = (id: string) => children.get(id)?.forEach((p) => {
+    inside.add(p.id);
+    walk(p.id);
+  });
+  walk(folderId);
+  return lib.entries.filter((e) => inside.has(e.playlistId));
+}
+
+/** Where a view is, from the outside in. */
+export function pathOf(lib: Library, view: View): { name: string; view: View }[] {
+  const out: { name: string; view: View }[] = [];
+  if (view.kind === 'loose') out.push({ name: 'Not in any playlist', view });
+  else if ('id' in view) {
+    const byId = new Map(lib.playlists.map((p) => [p.id, p]));
+    for (let p = byId.get(view.id); p; p = byId.get(p.parentId)) out.unshift({ name: p.name, view: { kind: isFolder(p) ? 'folder' : 'playlist', id: p.id } });
+  }
+  return [{ name: 'All tracks', view: { kind: 'all' } }, ...out];
+}
+
+/** Playlists that tracks can be added to and whose name has this in it. Names that start with it come first. */
+export function findPlaylists(lib: Library, text: string): { id: string; name: string; parent: string }[] {
+  const wanted = text.trim().toLowerCase();
+  if (!wanted) return [];
+  const names = new Map(lib.playlists.map((p) => [p.id, p.name]));
+  const starts = (p: Playlist) => Number(p.name.toLowerCase().startsWith(wanted));
+  return lib.playlists.filter((p) => isPlaylist(p) && !isProtected(p) && p.name.toLowerCase().includes(wanted))
+    .sort((a, b) => starts(b) - starts(a) || collator.compare(a.name, b.name))
+    .map((p) => ({ id: p.id, name: p.name, parent: names.get(p.parentId) ?? '' }));
+}
+
 export const defaultSort = (view: View): Sort =>
   ({ key: view.kind === 'playlist' ? 'no' : 'title', dir: 1 });
 
@@ -68,8 +106,6 @@ export const isFiltering = (f: Filters) => !!(f.search.trim() || f.bpmMin || f.b
 /** Tracks can only be dragged into a new order while the playlist's own order is showing in full. */
 export const canReorder = (view: View, sort: Sort, filters: Filters) =>
   view.kind === 'playlist' && sort.key === 'no' && sort.dir === 1 && !isFiltering(filters);
-
-const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
 function compare(a: Row, b: Row, { key, dir }: Sort): number {
   const value = (r: Row) => (key === 'no' ? r.no : r.t[key]);
@@ -83,7 +119,6 @@ function compare(a: Row, b: Row, { key, dir }: Sort): number {
 }
 
 export function listRows(lib: Library, { tracks, byId }: TrackIndex, view: View, filters: Filters, sort: Sort): Row[] {
-  if (view.kind === 'duplicates') return []; // has its own table
   let rows: Row[];
   if (view.kind === 'playlist') {
     rows = lib.entries.filter((e) => e.playlistId === view.id).flatMap((e) => {
@@ -92,9 +127,9 @@ export function listRows(lib: Library, { tracks, byId }: TrackIndex, view: View,
     });
   } else {
     let shown = tracks;
-    if (view.kind === 'loose') {
-      const used = new Set(lib.entries.map((e) => e.contentId));
-      shown = tracks.filter((t) => !used.has(t.id));
+    if (view.kind !== 'all') {
+      const used = new Set((view.kind === 'folder' ? entriesIn(lib, view.id) : lib.entries).map((e) => e.contentId));
+      shown = tracks.filter((t) => used.has(t.id) === (view.kind === 'folder'));
     }
     rows = shown.map((t, i) => ({ key: t.id, no: i + 1, t }));
   }

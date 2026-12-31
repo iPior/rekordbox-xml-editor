@@ -1,6 +1,6 @@
 import SqliteDatabase from 'better-sqlite3-multiple-ciphers';
 import type { Color, Entry, Library, MyTag, Playlist, Track, TrackTag } from '../shared/library.ts';
-import { fold } from './files.ts';
+import { fold, rootOf } from './files.ts';
 import { KEY } from './key.ts';
 
 export type Database = SqliteDatabase.Database;
@@ -32,17 +32,21 @@ export const readable = (column: string) => `case when ${column} like '$A7:%' th
 
 /** Everything the window needs, read in one go. */
 export function readLibrary(db: Database): Library {
-  const tracks = db.prepare<[], Track>(`
+  const tracks = db.prepare<[], Omit<Track, 'folder' | 'format'> & { path: string | null }>(`
     select c.ID id, ${readable('c.Title')} title, ${readable('a.Name')} artist, ${readable('al.Name')} album, g.Name genre, k.ScaleName key,
            c.BPM / 100.0 bpm, c.Length length, c.Rating rating, c.ColorID color, c.Commnt comment,
            c.StockDate added, c.DJPlayCount plays,
-           c.FolderPath like 'spotify:%' spotify
+           c.FolderPath like 'spotify:%' spotify, c.FolderPath path, nullif(c.ImagePath, '') cover
     from djmdContent c
     left join djmdArtist a on a.ID = c.ArtistID
     left join djmdAlbum al on al.ID = c.AlbumID
     left join djmdGenre g on g.ID = c.GenreID
     left join djmdKey k on k.ID = c.KeyID
-    where c.rb_local_deleted = 0`).all();
+    where c.rb_local_deleted = 0`).all().map(({ path, ...t }): Track => {
+    const file = rootOf(path) ? path!.split('/') : []; // streaming tracks have no file
+    const name = file.at(-1) ?? '';
+    return { ...t, folder: file.at(-2) ?? null, format: name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toUpperCase() : null };
+  });
   const playlists = db.prepare<[], Playlist>(`
     select ID id, Name name, ParentID parentId, Attribute attribute, Seq seq
     from djmdPlaylist where rb_local_deleted = 0 order by Seq, Name`).all();

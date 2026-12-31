@@ -1,8 +1,9 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, protocol, shell } from 'electron';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ActionName, Actions, Dropped, LibraryChoice, Reply } from '../shared/messages.ts';
+import { readCover } from './covers.ts';
 import { fail, messageOf } from './errors.ts';
 import { configuredLibrary, defaultLibrary, hasLibrary, runningPrograms } from './locate.ts';
 import { Store } from './store.ts';
@@ -12,6 +13,8 @@ if (process.env.RBM_DATA_DIR) app.setPath('userData', process.env.RBM_DATA_DIR);
 // In the user's own folder, not AppData, so uninstalling an app never takes the backups with it.
 const dataRoot = process.env.RBM_DATA_DIR || path.join(app.getPath('home'), 'Rekordbox Manager');
 if (!app.requestSingleInstanceLock()) app.exit(); // two windows would fight over the working copy
+protocol.registerSchemesAsPrivileged([{ scheme: 'cover', privileges: { standard: true, secure: true } }]);
+nativeTheme.themeSource = 'dark'; // until the window says otherwise
 const appData = process.env.RBM_APPDATA || app.getPath('appData');
 
 let win: BrowserWindow | null = null;
@@ -69,6 +72,16 @@ const actions: { [A in ActionName]: (...input: Parameters<Actions[A]>) => Return
   missing: () => opened().missing(),
   duplicates: () => opened().duplicates(),
   markNotDuplicates: ({ ids, on }) => opened().markNotDuplicates(ids, on),
+  compareFolders: () => opened().compareFolders(),
+  linkFolder: ({ dir, playlistId }) => opened().linkFolder(dir, playlistId),
+  keepInPlaylist: ({ playlistId, on }) => opened().keepInPlaylist(playlistId, on),
+  chooseMusicFolder: async () => {
+    if (!win) return;
+    const from = opened();
+    const pick = await dialog.showOpenDialog(win, { title: 'Choose your music folder', properties: ['openDirectory'] });
+    if (!pick.canceled && pick.filePaths[0]) from.setMusicFolder(pick.filePaths[0]);
+  },
+  sync: ({ files }) => opened().sync(files),
   undo: () => opened().undo(),
   discard: () => opened().discard(),
   apply: () => opened().apply(),
@@ -90,6 +103,7 @@ const actions: { [A in ActionName]: (...input: Parameters<Actions[A]>) => Return
     return dropped;
   },
   showBackups: async () => { await shell.openPath(opened().backupDir); },
+  setWhite: ({ white }) => { nativeTheme.themeSource = white ? 'light' : 'dark'; },
 };
 
 // Actions run one at a time, so an edit can never land in the middle of an apply.
@@ -119,17 +133,23 @@ ipcMain.handle('rbm', (event, name: ActionName, input: unknown) => {
 app.on('second-instance', () => { win?.restore(); win?.focus(); });
 
 void app.whenReady().then(() => {
+  protocol.handle('cover', async ({ url }) => {
+    const cover = current && await readCover(current, url);
+    return cover ? new Response(cover.data, { headers: { 'content-type': cover.type, 'cache-control': 'max-age=86400' } }) : new Response(null, { status: 404 });
+  });
   const created = new BrowserWindow({
     width: 1400,
     height: 860,
     minWidth: 940,
     minHeight: 560,
-    backgroundColor: '#16181c',
+    show: false, // until the page has its colors
+    backgroundColor: '#000000',
     title: 'Rekordbox Manager',
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, sandbox: true },
   });
   win = created;
+  created.once('ready-to-show', () => created.show());
   created.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   // Only reloading the page itself is allowed, which `bun run dev` does after a change.
   created.webContents.on('will-navigate', (e) => { if (e.url !== created.webContents.getURL()) e.preventDefault(); });

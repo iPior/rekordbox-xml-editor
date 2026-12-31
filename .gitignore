@@ -4,3 +4,7 @@ out/
 
 # Personal rekordbox library exports
 fixtures/*
+
+# Agent settings
+.claude/
+.agents/

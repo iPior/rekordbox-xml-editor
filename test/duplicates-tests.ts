@@ -42,6 +42,31 @@ test('a title without an artist matches only when it is clear whose song it is',
   assert.deepEqual(copies(song('A', 'Song'), song('B', 'Song'), song(null, 'Song')), []);
 });
 
+test('a file name does not make copies of songs with different titles', () => {
+  const remix = [song('David Guetta Bebe Rexha', "I'm Good (Blue)", 175, "David Guetta - I'm Good (Blue).flac"),
+    song('David Guetta', "I'm Good (Blue) (Reaper Remix)", 173, "David Guetta - I-'m Good (Blue).flac")];
+  const vip = [song('Selecta J-Man', 'Couple Guinness', 270, 'Selecta J-Man - Couple Guinness.flac'),
+    song('Selecta J-Man', 'Couple Guinness VIP', 270, 'Selecta J-Man - Couple Guinness(1).flac')];
+  assert.deepEqual([copies(...remix), copies(...vip)], [[], []]);
+  assert.deepEqual([versions(...remix), versions(...vip)], [['12'], ['12']]);
+  assert.deepEqual(copies(song('Sota', 'Sota - G6 Dub', 149, 'Sota - G6 Dub.mp3'), song(null, 'Sota - G6 Dub', 148, 'Sota - G6 Dub.wav'),
+    song('Sota', 'G6 Dub', 148, 'one/Sota - G6 Dub.mp3')), ['123']);
+  assert.deepEqual(copies(song(null, '03 - A - Song', 300, '03 - A - Song.wav'), song(null, '07 - A - Song', 300, '07 - A - Song.wav')), ['12']);
+});
+
+test('artists can be in any order, or partly left out', () => {
+  assert.deepEqual(copies(song('CNCO/Little Mix', 'Reggaetón Lento (Remix)', 188), song('Little Mix CNCO', 'Reggaetón Lento (Remix)', 188)), ['12']);
+  assert.deepEqual(copies(song('Daddy Yankee Nicky Jam', 'Muévelo', 194), song('Nicky Jam/Daddy Yankee', 'Muévelo', 194)), ['12']);
+  assert.deepEqual(copies(song('Matrix & Futurebound Glacier Baby', 'Weightless', 217),
+    song('Matrix & Futurebound/Matrix/Futurebound/Glacier Baby', 'Weightless', 217)), ['12']);
+  const guests = '(feat. Liam Bailey, BackRoad Gee, Scrufizzer & Shakes)';
+  assert.deepEqual(copies(song('Disrupta Rudimental Liam Bailey BackRoad Gee Scrufizzer Shakes', `Gone For The Night ${guests} (Herbz Remix)`, 222),
+    song('Disrupta/Rudimental/BackRoad Gee/Scrufizzer/Shakes/Herbz/Liam Bailey', `Gone For The Night ${guests} - Herbz Remix`, 222)), ['12']);
+  // The same title and length, but nobody in common, or only some of the names.
+  assert.deepEqual(copies(song('Bensley Voicians', 'Letting Go', 171), song('Lexurus Itro Eviya', 'Letting Go', 171)), []);
+  assert.deepEqual(copies(song('A B', 'Song'), song('A C', 'Song'), song('The', 'Song')), []);
+});
+
 test('the same file twice is a copy, whatever it is called', () => {
   assert.deepEqual(copies(song('A', 'Song', 300, 'same.mp3'), song('B', 'Renamed', 0, 'same.mp3')), ['12']);
 });

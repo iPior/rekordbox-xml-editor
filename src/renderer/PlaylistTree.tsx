@@ -1,26 +1,30 @@
 import { useMemo, useState } from 'react';
 import type { LibraryState, Playlist } from '../shared/library.ts';
-import { isFolder, isPlaylist, isProtected, type View } from '../shared/tracks.ts';
+import { entriesIn, isFolder, isPlaylist, isProtected, type View } from '../shared/tracks.ts';
 import { classes } from './classes.ts';
-import { dragSource, useDropTarget } from './drag.ts';
+import { dragSource, useDropTarget, type TrackDrag } from './drag.ts';
 import type { Edit } from './useLibrary.ts';
 
-const FIXED = [['all', 'All tracks'], ['loose', 'Not in any playlist'], ['duplicates', 'Duplicates']] as const;
+const FIXED = [['all', 'All tracks'], ['loose', 'Not in any playlist']] as const;
 
 interface Props {
   lib: LibraryState;
-  view: View;
+  view: View | null; // null: something else is open
   onView: (view: View) => void;
   onMenu: (playlist: Playlist, x: number, y: number) => void;
+  onFile: (tracks: TrackDrag, playlistId: string, copy: boolean) => void;
   edit: Edit;
 }
 
-export function PlaylistTree({ lib, view, onView, onMenu, edit }: Props) {
+export function PlaylistTree({ lib, view, onView, onMenu, onFile, edit }: Props) {
   const [closed, setClosed] = useState(() => new Set(JSON.parse(localStorage.getItem('closedFolders') || '[]') as string[]));
-  const { counts, children } = useMemo(() => {
+  const { counts, children, loose } = useMemo(() => {
     const counts = new Map<string, number>();
     for (const e of lib.entries) counts.set(e.playlistId, (counts.get(e.playlistId) ?? 0) + 1);
-    return { counts, children: Map.groupBy(lib.playlists, (p) => p.parentId) };
+    const tracks = new Set(lib.tracks.map((t) => t.id));
+    const used = (entries: LibraryState['entries']) => new Set(entries.map((e) => e.contentId).filter((id) => tracks.has(id))).size;
+    for (const p of lib.playlists) if (isFolder(p)) counts.set(p.id, used(entriesIn(lib, p.id))); // a track counts once
+    return { counts, children: Map.groupBy(lib.playlists, (p) => p.parentId), loose: tracks.size - used(lib.entries) };
   }, [lib]);
 
   const toggle = (id: string) => {
@@ -33,9 +37,9 @@ export function PlaylistTree({ lib, view, onView, onMenu, edit }: Props) {
   const branch = (parentId: string, depth: number): React.ReactNode => children.get(parentId)?.map((p) => {
     const open = isFolder(p) && !closed.has(p.id);
     return [
-      <Node key={p.id} playlist={p} depth={depth} open={open} count={counts.get(p.id) ?? 0} edit={edit}
-        on={view.kind === 'playlist' && view.id === p.id}
-        onOpen={() => (isFolder(p) ? toggle(p.id) : onView({ kind: 'playlist', id: p.id }))}
+      <Node key={p.id} playlist={p} depth={depth} open={open} count={counts.get(p.id) ?? 0} edit={edit} onFile={onFile}
+        on={!!view && 'id' in view && view.id === p.id} onToggle={() => toggle(p.id)}
+        onOpen={() => onView({ kind: isFolder(p) ? 'folder' : 'playlist', id: p.id })}
         onMenu={(x, y) => onMenu(p, x, y)} />,
       open && branch(p.id, depth + 1),
     ];
@@ -44,11 +48,14 @@ export function PlaylistTree({ lib, view, onView, onMenu, edit }: Props) {
   return (
     <div id="tree">
       {FIXED.map(([kind, name]) => (
-        <button key={kind} className={classes('node', view.kind === kind && 'on')} onClick={() => onView({ kind })}>
-          <span className="name">{name}</span>
-        </button>
+        <div key={kind} className="node">
+          <span className="arrow" />
+          <button className={classes('open', view?.kind === kind && 'current')} onClick={() => onView({ kind })}>
+            <span className="name">{name}</span>
+            <span className="dim">{kind === 'all' ? lib.tracks.length : loose}</span>
+          </button>
+        </div>
       ))}
-      <div className="group">Playlists</div>
       {branch('root', 0)}
     </div>
   );
@@ -61,28 +68,37 @@ interface NodeProps {
   on: boolean;
   count: number;
   onOpen: () => void;
+  onToggle: () => void;
   onMenu: (x: number, y: number) => void;
+  onFile: Props['onFile'];
   edit: Edit;
 }
 
-function Node({ playlist: p, depth, open, on, count, onOpen, onMenu, edit }: NodeProps) {
+function Node({ playlist: p, depth, open, on, count, onOpen, onToggle, onMenu, onFile, edit }: NodeProps) {
   const folder = isFolder(p);
   const drop = useDropTarget(
-    (drag) => (drag.kind === 'tracks' ? isPlaylist(p) && !isProtected(p) : drag.playlist.id !== p.id),
-    (drag) => {
-      if (drag.kind === 'tracks') void edit('addTracks', { playlistId: p.id, contentIds: drag.ids });
+    (drag) => (drag.kind === 'tracks' ? isPlaylist(p) && !isProtected(p) && drag.from?.playlistId !== p.id : drag.playlist.id !== p.id),
+    (drag, copy) => {
+      if (drag.kind === 'tracks') onFile(drag, p.id, copy);
       else if (folder) void edit('movePlaylist', { id: drag.playlist.id, parentId: p.id });
       else void edit('movePlaylist', { id: drag.playlist.id, parentId: p.parentId, beforeId: p.id });
     },
+    (drag, ctrl) => drag.kind === 'tracks' && (ctrl || !drag.from),
   );
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (folder && e.key === (open ? 'ArrowLeft' : 'ArrowRight')) onToggle();
+  };
   return (
-    <button className={classes('node', on && 'on', drop.over && 'drop')} title={p.name} style={{ paddingLeft: 8 + depth * 14 }}
-      aria-expanded={folder ? open : undefined} onClick={onOpen}
-      onContextMenu={(e) => { e.preventDefault(); onMenu(e.clientX, e.clientY); }}
-      {...dragSource(() => ({ kind: 'playlist', playlist: p }), () => p.name, 'move')} draggable={!isProtected(p)} {...drop.handlers}>
-      <span className="arrow">{folder ? (open ? '▾' : '▸') : ''}</span>
-      <span className="name">{p.name}</span>
-      {!folder && <span className="n">{count}</span>}
-    </button>
+    <div className="node" style={{ paddingLeft: depth * 14 }}
+      onContextMenu={(e) => { e.preventDefault(); onMenu(e.clientX, e.clientY); }} {...drop.handlers}>
+      {folder ? <button className="arrow" tabIndex={-1} aria-label={`${open ? 'Close' : 'Open'} ${p.name}`} onClick={onToggle}>{open ? '▾' : '▸'}</button>
+        : <span className="arrow" />}
+      <button className={classes('open', on && 'current', drop.over && 'drop')} title={p.name} aria-expanded={folder ? open : undefined}
+        onClick={onOpen} onDoubleClick={folder ? onToggle : undefined} onKeyDown={onKeyDown}
+        {...dragSource(() => ({ kind: 'playlist', playlist: p }), () => p.name, 'move')} draggable={!isProtected(p)}>
+        <span className="name">{p.name}</span>
+        <span className="dim">{count}</span>
+      </button>
+    </div>
   );
 }

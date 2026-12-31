@@ -31,24 +31,22 @@ export function PendingDialog({ open, lib, libraries, call, onClose, onDone }: P
     if (await run(() => call('apply', undefined, setError))) onDone('Changes applied. A backup was made first.');
   };
   return (
-    <Modal id="pending" open={open} onClose={onClose}>
-      <h2>Pending changes</h2>
-      <p>These are only on the working copy so far. Applying backs up the library first, then saves them to it.</p>
+    <Modal id="pending" label="Changes" corner open={open} onClose={onClose}>
       {configured && !configured.current && (
         <p id="pending-warning" className="warning">
           {`Rekordbox uses the library in ${configured.dir}, so changes applied here won't show up there.`}
         </p>
       )}
       <ol id="pending-list">
-        {pending.length ? pending.map((label, i) => <li key={i}>{label}</li>) : <li>Nothing yet</li>}
+        {pending.length ? pending.map((label, i) => <li key={i}>{label}</li>) : <li>Nothing is waiting.</li>}
       </ol>
+      <p className="dim">Your library is backed up first.</p>
       <p id="pending-error" className="error" role="alert">{error}</p>
       <footer>
-        <button id="undo" disabled={off} onClick={() => change('undo')}>Undo last</button>
-        <button id="discard" disabled={off} onClick={() => (sure ? change('discard') : setSure(true))}>{sure ? 'Confirm discard' : 'Discard all'}</button>
+        <button id="undo-last" className="line" disabled={off} onClick={() => change('undo')}>Undo last</button>
+        <button id="discard" className="line" disabled={off} onClick={() => (sure ? change('discard') : setSure(true))}>{sure ? 'Confirm discard' : 'Discard all'}</button>
         <span className="grow" />
-        <button disabled={busy} onClick={onClose}>Close</button>
-        <button id="apply" className="primary" disabled={off} onClick={() => void apply()}>Apply to library</button>
+        <button id="apply" className="primary" disabled={off} onClick={() => void apply()}>Apply</button>
       </footer>
     </Modal>
   );
