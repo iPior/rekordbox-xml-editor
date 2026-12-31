@@ -7,12 +7,13 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fail, messageOf } from './errors.ts';
 
+/** A file that already is where it should be has the same `from` and `to`. */
 export interface FileMove { from: string; to: string; size: number }
 
 /** Whether a file was moved already. Fails when it is in neither place, or when another file has taken its new one. */
 export function hasMoved({ from, to, size }: FileMove): boolean {
   const there = fs.statSync(to, { throwIfNoEntry: false });
-  if (fs.existsSync(from)) return there ? fail(`There is another "${path.posix.basename(to)}" in ${path.posix.dirname(to)} now.`) : false;
+  if (from !== to && fs.existsSync(from)) return there ? fail(`There is another "${path.posix.basename(to)}" in ${path.posix.dirname(to)} now.`) : false;
   return there?.size === size || fail(`"${path.posix.basename(from)}" is no longer in ${path.posix.dirname(from)}.`);
 }
 

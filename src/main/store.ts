@@ -4,18 +4,19 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { DuplicateReport, InboxReport, LibraryState, MissingReport, SongTags, SyncReport } from '../shared/library.ts';
+import type { DuplicateReport, InboxReport, LeftoverReport, LibraryState, MissingReport, SongTags, SyncReport } from '../shared/library.ts';
 import type { BackupSummary, Dropped, EditInputs, EditType, FileTarget } from '../shared/messages.ts';
 import { driveMap, movesOf, openDb, readLibrary, type Database } from './db.ts';
 import { findDuplicates, replacedTracks } from './duplicates.ts';
 import { fail, messageOf } from './errors.ts';
 import { moveAll } from './file-moves.ts';
 import { fold, rootOf } from './files.ts';
-import { findInbox } from './inbox.ts';
+import { findInbox, inboxFiles } from './inbox.ts';
+import { findLeftovers, leftoverFiles } from './leftovers.ts';
 import { findMissing, REMOVED, SKIP } from './missing.ts';
 import { buildOp, checkIntegrity, filesOf, runOp, type Op } from './ops.ts';
 import { syncPlaylistXml, type PlaylistChanges } from './playlist-xml.ts';
-import { findSync, musicRoot, type SyncChoices } from './sync.ts';
+import { findPlaces, findSync, musicRoot, tracksOf, type SyncChoices } from './sync.ts';
 import { readTags } from './tags.ts';
 
 const DB = 'master.db';
@@ -75,7 +76,7 @@ export class Store {
   private readonly base: string; // untouched copy, for undo
   private readonly work: string; // copy with the pending changes in it
   private copiedStamp = '';
-  private readonly tags = new Map<string, { stamp: string; tags: SongTags }>(); // of the files in the inbox
+  private readonly tags = new Map<string, { stamp: string; tags: SongTags }>(); // of files that aren't tracks yet
   pending: Op[] = [];
   db: Database | null = null;
 
@@ -154,15 +155,21 @@ export class Store {
         if (!fs.existsSync(f.from)) return !fs.existsSync(rootOf(f.from) ?? '/'); // already gone, or its drive isn't connected
         f.to = freeName(f.to);
         f.waiting = !move(f.from, f.to);
-        if (!f.waiting) moved.push(fold(f.from));
+        if (!f.waiting) moved.push(f.from);
         return true;
       });
       writeFileAtomic(this.removedFile, JSON.stringify(left));
-      const { replaced, ...choices } = this.syncChoices(); // another file could get that name later
-      if (moved.length && replaced) this.saveSyncChoices({ ...choices, replaced: replaced.filter((f) => !moved.includes(fold(f))) });
+      this.forgetReplaced(moved);
     } finally {
       db.close();
     }
+  }
+
+  /** For files that have moved away, because another file could get that name later. */
+  private forgetReplaced(files: string[]) {
+    const gone = new Set(files.map(fold));
+    const { replaced, ...choices } = this.syncChoices();
+    if (gone.size && replaced) this.saveSyncChoices({ ...choices, replaced: replaced.filter((f) => !gone.has(fold(f))) });
   }
 
   private removed(): RemovedFile[] {
@@ -229,8 +236,12 @@ export class Store {
   compareFolders(): SyncReport {
     const db = this.copy();
     const choices = this.syncChoices();
-    const leaving = [...this.removing(db), ...this.removed().filter((f) => f.waiting).map((f) => f.from)];
-    return findSync(db, { ...choices, replaced: [...(choices.replaced ?? []), ...leaving] });
+    return findSync(db, { ...choices, replaced: [...(choices.replaced ?? []), ...this.leaving(db)] });
+  }
+
+  /** The files that still have to move to the _Removed folder. */
+  private leaving(db: Database): string[] {
+    return [...this.removing(db), ...this.removed().filter((f) => f.waiting).map((f) => f.from)];
   }
 
   linkFolder(dir: string, playlistId: string | null) {
@@ -275,16 +286,24 @@ export class Store {
   }
 
   async inbox(): Promise<InboxReport> {
-    return findInbox(this.copy(), this.syncChoices(), (file) => {
-      const { size, mtimeMs } = fs.statSync(file);
-      const stamp = `${size}:${mtimeMs}`;
-      const known = this.tags.get(file);
-      if (known?.stamp === stamp) return known.tags;
-      const tags = readTags(file);
-      this.tags.set(file, { stamp, tags });
-      return tags;
-    });
+    return findInbox(this.copy(), this.syncChoices(), this.tagsOf);
   }
+
+  async leftovers(): Promise<LeftoverReport> {
+    const db = this.copy();
+    return findLeftovers(db, this.syncChoices(), this.leaving(db), this.tagsOf);
+  }
+
+  /** What a file says about itself. It is only read again when it has changed. */
+  private readonly tagsOf = (file: string): SongTags => {
+    const { size, mtimeMs } = fs.statSync(file);
+    const stamp = `${size}:${mtimeMs}`;
+    const known = this.tags.get(file);
+    if (known?.stamp === stamp) return known.tags;
+    const tags = readTags(file);
+    this.tags.set(file, { stamp, tags });
+    return tags;
+  };
 
   setInbox(folder: string) {
     const inbox = tidyPath(folder);
@@ -297,37 +316,46 @@ export class Store {
     this.saveSyncChoices({ ...choices, inbox });
   }
 
-  /** A song in the inbox, for playing it. Null for any other file. */
-  inboxSong(file: string): string | null {
-    const { inbox } = this.syncChoices();
-    return inbox && contains(inbox, file) ? file : null;
+  /** A song in the inbox or the music folder, for playing it. Null for any other file. */
+  looseSong(file: string): string | null {
+    if (!this.db) return null;
+    const choices = this.syncChoices();
+    return [choices.inbox, musicRoot(this.db, choices)].some((dir) => dir && contains(dir, file)) ? file : null;
   }
 
-  private async chosenIn(files: string[]) {
-    const report = await this.inbox();
-    return { ...report, chosen: [...new Set(files)].map((file) => report.songs.find((s) => s.file === file) ?? fail('That song is no longer in the inbox.')) };
+  /** Songs in the inbox and leftover files, by where they are. */
+  private chosen(files: string[]) {
+    const db = this.copy();
+    const choices = this.syncChoices();
+    const root = musicRoot(db, choices) ?? fail('Choose your music folder under Sync first.');
+    const inbox = new Map(inboxFiles(db, choices)?.files.map((f) => [f.file, f]));
+    const leftovers = new Map(leftoverFiles(db, choices, this.leaving(db))?.map((f) => [f.file, f]));
+    const owner = new Map(tracksOf(db).map((t) => [fold(t.file), t.id]));
+    const songs = [...new Set(files)].map((file) => ({
+      ...(inbox.get(file) ?? leftovers.get(file) ?? fail('That song is no longer in the list.')), inInbox: inbox.has(file), contentId: owner.get(fold(file)) ?? null,
+    }));
+    return { db, root, songs, places: findPlaces(db, root, choices) ?? fail('Your music folder was not found. Is its drive connected?') };
   }
 
-  /** Moves songs from the inbox to the _Removed folder when the changes are applied. */
-  async removeFromInbox(files: string[]) {
-    const { root, folder, chosen } = await this.chosenIn(files);
-    if (!root || !folder) return fail('Choose your music folder under Sync first.');
-    const kept = chosen.find((s) => s.contentId);
+  /** Moves songs from the inbox, or leftover files, to the _Removed folder when the changes are applied. */
+  removeSongs(files: string[]) {
+    const { db, root, songs } = this.chosen(files);
+    const kept = songs.find((s) => s.contentId);
     if (kept) fail(`"${kept.name}" is a track in rekordbox, which would lose its file. Move it to a folder instead.`);
-    const taken = new Set(movesOf(this.copy()).keys());
-    const songs = chosen.map((s) => {
-      const wanted = path.posix.join(path.posix.dirname(root), REMOVED, path.posix.basename(folder), s.dir, s.name);
+    const taken = new Set(movesOf(db).keys());
+    const inbox = path.posix.basename(this.syncChoices().inbox ?? '');
+    const moves = songs.map((s) => {
+      const wanted = path.posix.join(path.posix.dirname(root), REMOVED, s.inInbox ? inbox : '', s.dir, s.name);
       const to = freeName(wanted, (file) => taken.has(fold(file)) || fs.existsSync(file));
       taken.add(fold(to));
       return { from: s.file, to };
     });
-    this.edit('removeSongs', { songs });
+    this.edit('removeSongs', { songs: moves, where: songs[0]?.inInbox ? 'the inbox' : 'your music folder' });
   }
 
-  /** Files songs from the inbox, as one change. The files themselves move when it is applied. */
-  async fileSongs(files: string[], to: FileTarget) {
-    const db = this.copy();
-    const { places, parents, root, chosen } = await this.chosenIn(files);
+  /** Files songs from the inbox, or leftover files, as one change. The files themselves move when it is applied. */
+  fileSongs(files: string[], to: FileTarget) {
+    const { db, root, songs, places: { places, parents } } = this.chosen(files);
     let dir: string;
     let playlist: EditInputs['fileSongs']['playlist'];
     if ('playlistId' in to) {
@@ -345,13 +373,13 @@ export class Store {
     const used = db.prepare('select 1 from djmdContent where FolderPath = ? collate nocase and rb_local_deleted = 0');
     const taken = new Set<string>();
     const isTaken = (file: string) => taken.has(fold(file)) || fs.existsSync(file) || !!used.get(toLibrary(file));
-    const moves = chosen.map((s) => {
+    const moves = songs.map((s) => {
       const wanted = [root, dir, s.name].filter(Boolean).join('/');
-      const free = freeName(wanted, isTaken);
+      const free = fold(wanted) === fold(s.file) ? s.file : freeName(wanted, isTaken); // a leftover file can be in the right folder already
       // rekordbox keeps the name of a song in its analysis too.
-      if (s.contentId && free !== wanted) fail(`There already is another "${s.name}" in ${dir}.`);
+      if (s.contentId && fold(free) !== fold(wanted)) fail(`There already is another "${s.name}" in ${dir}.`);
       taken.add(fold(free));
-      return { from: s.file, to: free, contentId: s.contentId, tags: readTags(s.file) };
+      return { from: s.file, to: free, contentId: s.contentId, tags: this.tagsOf(s.file) };
     });
     this.edit('fileSongs', { songs: moves, folder: dir, playlist });
     if (!('playlistId' in to)) this.linkFolder(dir, (this.pending.at(-1) as Op<'fileSongs'>).args.playlistId);
@@ -415,6 +443,7 @@ export class Store {
       writeFileAtomic(this.removedFile, JSON.stringify([...this.removed(), ...moves]));
       if (outside.length) this.saveSyncChoices({ ...choices, replaced: [...new Set([...(choices.replaced ?? []), ...outside])] });
     }
+    this.forgetReplaced(this.pending.flatMap(filesOf).filter((f) => f.from !== f.to).map((f) => f.from));
     this.pending = [];
     this.savePending();
     this.refresh();

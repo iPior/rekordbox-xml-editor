@@ -1,7 +1,8 @@
 # Roadmap
 
 Status: started 2026-12-30. 1 is answered: folder sync can add new files itself. 2, 3 and moving tracks between
-playlists are built, but not yet checked in rekordbox. 7 and 8 are done.
+playlists are built, but not yet checked in rekordbox. 6 is built, but not
+yet tried on real files. 7 and 8 are done.
 
 ## The rule
 
@@ -29,7 +30,8 @@ from the same songs, without downloading them again.
 - Every file on F is in exactly one subgenre folder. Tags are optional, for songs that fit more than one.
 - Different versions of a song (Original, Extended) are not duplicates. They are shown separately, to decide by hand.
 - The app never deletes music files. It moves the files of removed duplicates and unwanted downloads to a
-  `_Removed` folder next to the music folder, to be emptied by hand, and other songs from the inbox to the folder they are filed in.
+  `_Removed` folder next to the music folder, to be emptied by hand, and other songs from the inbox
+  and leftover files to the folder they are filed in.
 - A song's subgenre is the folder it is in. Filing a song does not change its genre in rekordbox.
 - Everything waits in the list of changes until it is applied, including moving files on F. Undo works the same
   everywhere. Songs stay in the inbox folder until then.
@@ -50,8 +52,8 @@ The app should feel like Windows File Explorer: minimal, compact and black and w
   playlist that is open. Holding Ctrl adds them without taking them out.
 - Starts in black. White is a setting.
 
-Built so far: the frame, Library with its four views, Inbox, the player bar, Cleanup without Leftover files, and Settings for
-the color, columns and player.
+Built so far: the frame, Library with its four views, Inbox, the player bar, Cleanup, and Settings for the color,
+columns and player.
 
 Song lists have four views, like the View menu in Explorer:
 
@@ -87,13 +89,13 @@ BPM and key are blank in the inbox unless the file has them, because rekordbox h
 | 3 | Folder sync | Yes | Check the result, first real sync |
 | 4 | Set builder | Yes | Quick check |
 | 5 | "Do I already own this?" | Yes | No |
-| 6 | Leftover files | Yes | Quick check |
+| 6 | Leftover files | Done | Try it on a few real files |
 | 7 | Inbox for downloads | Done, except renaming and merging subgenres | Done |
 | 8 | Audio player | Done | Done |
 | 9 | Windows installer | Setup only | Build and try it |
 
-The numbers are for reference. The audio player (8) and the inbox (7) came after 3. The order after that is
-still open.
+The numbers are for reference. The audio player (8), the inbox (7) and leftover files (6) came after 3.
+The order after that is still open.
 
 A made-up demo library would let the window be worked on without rekordbox. Useful before 2.
 
@@ -196,8 +198,24 @@ straight to a set.
 
 ## 6. Leftover files
 
-List music files on F that are not in rekordbox at all. This is the opposite of Missing files, which finds tracks
-without a file. Folder sync needs the same list to know which files are new.
+A list in Cleanup of the music files in the music folder that no track in rekordbox uses. This is the opposite of Missing
+files, which finds tracks without a file.
+
+- It only covers the music folder. Other folders on F, like recordings, are left alone, and so is the inbox.
+- Each file says if the song is in the library as another file, or is another version of one that is. Both can be played
+  to compare them.
+- A song that is in the library but lost its file says so, because then the leftover file may be the one to keep.
+- Files that are about to move to `_Removed` are left out.
+- They are filed and removed the same way as in the inbox, with the same number keys. A file that is in the right folder
+  already stays there, and is only added to rekordbox and the playlist.
+- A button selects every song that is in the library as another file, to remove them all at once.
+- Removed files go to the same folders inside `_Removed` as they were in.
+- Sync leaves out files that are waiting to be moved.
+
+On 2026-12-30 there were 976, of which 865 are in `House/Spotify`. 218 are songs that are in the library as another file,
+and all of those are lossless in both places.
+
+Built, and tried on made-up files. To check on Windows: file and remove a few real ones, apply, and open rekordbox.
 
 ## 7. Inbox for downloads
 

@@ -1,6 +1,6 @@
 // Everything the window can ask for, and what it gets back.
 
-import type { DuplicateReport, InboxReport, LibraryState, MissingReport, SongTags, SyncReport, SyncSong } from './library.ts';
+import type { DuplicateReport, InboxReport, LeftoverReport, LibraryState, MissingReport, SongTags, SyncReport, SyncSong } from './library.ts';
 
 /* ---- edits ---- */
 
@@ -33,8 +33,8 @@ export interface EditInputs {
     folder: string; // for showing
     playlist: { id: string } | { name: string; parentId: string }; // an existing or a new one
   };
-  /** The window asks for this with the `removeFromInbox` action. */
-  removeSongs: { songs: { from: string; to: string }[] };
+  /** The window asks for this with the `removeSongs` action. `where`: "the inbox". */
+  removeSongs: { songs: { from: string; to: string }[]; where: string };
 }
 
 export type EditType = keyof EditInputs;
@@ -67,6 +67,8 @@ export interface Actions {
   refresh(): Dropped;
   edit(request: EditRequest): void;
   missing(): MissingReport;
+  /** Files in the music folder that aren't in rekordbox. */
+  leftovers(): LeftoverReport;
   duplicates(): DuplicateReport;
   /** Remembered by this app right away. Not a change to the library. */
   markNotDuplicates(input: { ids: string[]; on: boolean }): void;
@@ -80,10 +82,10 @@ export interface Actions {
   inbox(): InboxReport;
   /** Remembered by this app right away, like the music folder. */
   chooseInbox(): void;
-  /** Moves songs from the inbox to the folder of a playlist, or to a new folder that also gets a playlist. */
+  /** Moves songs from the inbox, or leftover files, to the folder of a playlist, or to a new folder that also gets a playlist. */
   fileSongs(input: { files: string[]; to: FileTarget }): void;
-  /** Moves songs from the inbox to the _Removed folder. */
-  removeFromInbox(input: { files: string[] }): void;
+  /** Moves them to the _Removed folder. */
+  removeSongs(input: { files: string[] }): void;
   undo(): Dropped;
   discard(): Dropped;
   apply(): BackupSummary;

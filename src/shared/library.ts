@@ -142,28 +142,30 @@ export interface SongTags {
   key: string;
 }
 
-/** What a song in the inbox is called where tracks go by their ID. */
-export const inboxId = (file: string) => `inbox:${file}`;
-export const inboxFile = (id: string) => (id.startsWith('inbox:') ? id.slice('inbox:'.length) : null);
+/** What a song that isn't a track yet is called where tracks go by their ID. */
+export const fileId = (file: string) => `file:${file}`;
+export const fileOfId = (id: string) => (id.startsWith('file:') ? id.slice('file:'.length) : null);
 
-/** A song that is the same as one in the inbox, or another version of it. */
-export interface InboxMatch {
-  id: string; // of the track, or an inboxId()
+/** A song that is the same as a listed one, or another version of it. */
+export interface SongMatch {
+  id: string; // of the track, or a fileId()
   name: string; // of its file
   format: string;
   length: number | null;
-  inbox: boolean; // it is in the inbox as well
+  listed: boolean; // it is a file in the same list, not a track
+  fileMissing: boolean; // it is a track, but its file is gone
   playlists: string[];
 }
 
-export interface InboxSong extends SongFields {
+/** A file in the inbox, or one that was left over in the music folder. */
+export interface FileSong extends SongFields {
   file: string;
   name: string;
-  dir: string; // inside the inbox folder, '' for the inbox itself
+  dir: string; // inside the folder that was looked in, '' for that folder itself
   contentId: string | null; // when rekordbox has this file already
   format: string;
-  copies: InboxMatch[];
-  versions: InboxMatch[];
+  copies: SongMatch[];
+  versions: SongMatch[];
 }
 type SongFields = Pick<SongTags, 'title' | 'artist' | 'album' | 'genre' | 'comment' | 'bpm' | 'key' | 'length'>;
 
@@ -174,13 +176,17 @@ export interface Place {
   files: number;
 }
 
-export interface InboxReport {
-  folder: string | null; // the inbox
+/** Songs that aren't tracks yet, and where they can go. */
+export interface LeftoverReport {
   root: string | null; // the music folder
-  connected: boolean; // both were found
-  songs: InboxSong[];
+  connected: boolean; // everything was found
+  songs: FileSong[];
   places: Place[];
   parents: { dir: string; home: string }[]; // where a new subgenre can go, and the playlist folder that goes with it
+}
+
+export interface InboxReport extends LeftoverReport {
+  folder: string | null; // the inbox
   unsupported: number; // files of a kind that can't be added
 }
 

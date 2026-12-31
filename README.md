@@ -18,6 +18,8 @@ A desktop app for browsing and editing a rekordbox 6/7 library.
   it. The others get a "Duplicate" My Tag, or leave the library, with their files moved to a `_Removed` folder. Other
   versions of a song are listed separately.
 - **Missing files:** find music files that were moved to another folder, and fix the playlists that use them.
+- **Leftover files:** list the music files in your music folder that aren't in rekordbox, see which songs you
+  already have, and file or remove them like in the inbox.
 - **Folder sync:** link the folders your music is in to playlists. New files are added to the library and to their playlist,
   and files moved to another folder move to its playlist. rekordbox then offers to analyze the new songs.
 - **Inbox:** listen to new downloads and sort them from the keyboard. Each one moves to the folder and playlist you pick

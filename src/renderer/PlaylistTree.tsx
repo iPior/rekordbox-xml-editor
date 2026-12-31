@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { inboxFile, type LibraryState, type Playlist } from '../shared/library.ts';
+import { fileOfId, type LibraryState, type Playlist } from '../shared/library.ts';
 import { entriesIn, isFolder, isPlaylist, isProtected, type View } from '../shared/tracks.ts';
 import { classes } from './classes.ts';
 import { dragSource, useDropTarget, type TrackDrag } from './drag.ts';
@@ -83,7 +83,7 @@ function Node({ playlist: p, depth, open, on, count, onOpen, onToggle, onMenu, o
       else if (folder) void edit('movePlaylist', { id: drag.playlist.id, parentId: p.id });
       else void edit('movePlaylist', { id: drag.playlist.id, parentId: p.parentId, beforeId: p.id });
     },
-    (drag, ctrl) => drag.kind === 'tracks' && !inboxFile(drag.ids[0] ?? '') && (ctrl || !drag.from),
+    (drag, ctrl) => drag.kind === 'tracks' && !fileOfId(drag.ids[0] ?? '') && (ctrl || !drag.from),
   );
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (folder && e.key === (open ? 'ArrowLeft' : 'ArrowRight')) {

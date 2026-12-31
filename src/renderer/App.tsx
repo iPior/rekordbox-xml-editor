@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import { inboxFile, type Playlist } from '../shared/library.ts';
+import { fileOfId, type Playlist } from '../shared/library.ts';
 import type { FileTarget } from '../shared/messages.ts';
 import { fitSelection, NOTHING, selectAfter } from '../shared/selection.ts';
 import { columnsOf } from '../shared/settings.ts';
@@ -10,7 +10,7 @@ import {
 import { AskDialog, type Question } from './AskDialog.tsx';
 import { BackupsDialog } from './BackupsDialog.tsx';
 import { classes } from './classes.ts';
-import { Cleanup } from './Cleanup.tsx';
+import { Cleanup, type CleanupList } from './Cleanup.tsx';
 import type { TrackDrag } from './drag.ts';
 import { Inbox } from './Inbox.tsx';
 import { Inspector } from './Inspector.tsx';
@@ -24,10 +24,10 @@ import { SettingsDialog } from './SettingsDialog.tsx';
 import { Sync } from './Sync.tsx';
 import { Toolbar } from './Toolbar.tsx';
 import { TrackList } from './TrackList.tsx';
-import { useInbox } from './useInbox.ts';
 import { useLibrary } from './useLibrary.ts';
 import { usePlayer } from './usePlayer.ts';
 import { useSettings } from './useSettings.ts';
+import { useSongs } from './useSongs.ts';
 
 const ALL: View = { kind: 'all' };
 const NO_ROWS: Row[] = [];
@@ -41,6 +41,7 @@ export function App() {
   const [settings, changeSettings] = useSettings();
   const player = usePlayer(say);
   const [screen, setScreen] = useState<Screen>('library');
+  const [cleanupList, setCleanupList] = useState<CleanupList>('copies');
   const [wantedView, setWantedView] = useState(ALL);
   const [sort, setSort] = useState<Sort>(defaultSort(ALL));
   const [wantedFilters, setFilters] = useState(NO_FILTERS);
@@ -84,11 +85,16 @@ export function App() {
   const current = libraries.find((l) => l.current);
   const changes = lib?.pending.length ?? 0;
 
-  const inbox = useInbox({ active: screen === 'inbox', lib, dir: current?.dir, call, say });
+  const [numbered, setNumbered] = useState<string[]>([]);
+  const sorting = { lib, dir: current?.dir, keys: numbered, onKeys: setNumbered, call, say };
+  const inbox = useSongs('inbox', 'title', { ...sorting, active: screen === 'inbox' });
+  const inLeftovers = screen === 'cleanup' && cleanupList === 'leftover';
+  const leftovers = useSongs('leftovers', 'folder', { ...sorting, active: inLeftovers });
+  const songList = screen === 'inbox' ? inbox : inLeftovers ? leftovers : null;
 
   // The song that is open stops with its library, or when an edit takes it out.
   const { stop } = player;
-  const song = (player.id && (index?.byId.get(player.id) ?? inbox.tracks.get(player.id))) || null;
+  const song = (player.id && (index?.byId.get(player.id) ?? inbox.tracks.get(player.id) ?? leftovers.tracks.get(player.id))) || null;
   const gone = !!player.id && !!index && !song;
   useEffect(() => { if (gone) stop(); }, [gone, stop]);
   useEffect(() => stop, [current?.dir, stop]);
@@ -97,7 +103,7 @@ export function App() {
     if (index?.byId.get(id)?.spotify) say('Spotify tracks can only be played in rekordbox.', true);
     else player.play(id, (length) => (same ? currentTime : (length * settings.startAt) / 100));
   };
-  const firstSelected = screen === 'library' ? tracks[0]?.id : screen === 'inbox' ? inbox.selected[0] : undefined;
+  const firstSelected = screen === 'library' ? tracks[0]?.id : songList?.selected[0];
   const playOrPause = () => {
     if (song) player.toggle();
     else if (firstSelected) play(firstSelected);
@@ -126,16 +132,20 @@ export function App() {
     if (editable) void edit('removeTracks', { playlistId: editable, entryIds: selectedRows.map((r) => r.key) });
   };
 
-  /** Files songs from the inbox, or removes them. When one of them was open in the player, the next one starts. */
+  /** Files songs from the inbox or leftover files, or removes them. When one of them was open in the player, the next one starts. */
   const fileSongs = async (ids: string[], to: FileTarget | null) => {
-    const listening = !!song && ids.some((id) => id === song.id || inbox.songOf(id)?.copies.some((c) => c.id === song.id) || inbox.songOf(id)?.versions.some((v) => v.id === song.id));
-    const next = await inbox.file(ids, to);
+    if (!songList) return;
+    const listening = !!song && ids.some((id) => {
+      const { copies = [], versions = [] } = songList.songOf(id) ?? {};
+      return id === song.id || [...copies, ...versions].some((m) => m.id === song.id);
+    });
+    const next = await songList.file(ids, to);
     if (next && listening) play(next);
   };
 
   /** Puts tracks in a playlist, and takes them out of the open one unless they are only being added. */
   const file = async ({ ids, from }: TrackDrag, playlistId: string, copy: boolean) => {
-    if (ids.some(inboxFile)) return fileSongs(ids, { playlistId });
+    if (ids.some(fileOfId)) return fileSongs(ids, { playlistId });
     const name = lib?.playlists.find((p) => p.id === playlistId)?.name ?? '';
     if (!from || copy) {
       if (await edit('addTracks', { playlistId, contentIds: ids })) say(`Added to "${name}".`);
@@ -269,10 +279,11 @@ export function App() {
           </div>
         </section>
         {lib && <Inbox active={screen === 'inbox'} lib={lib} inbox={inbox} view={settings.view} open={song?.id ?? null} playing={player.playing ? song?.id ?? null : null}
-          onFile={(ids, to) => void fileSongs(ids, to)} onPlay={play} onPlayOrPause={playOrPauseTrack} />}
+          onChooseFolder={() => void call('chooseInbox', undefined).then(inbox.reload)} onFile={(ids, to) => void fileSongs(ids, to)} onPlay={play} onPlayOrPause={playOrPauseTrack} />}
         {lib && <Sync key={`sync ${current?.dir}`} active={screen === 'sync'} lib={lib} call={call} edit={edit} say={say} />}
-        {lib && <Cleanup key={current?.dir} active={screen === 'cleanup'} lib={lib} open={song?.id ?? null} playing={player.playing ? song?.id ?? null : null}
-          onPlay={playOrPauseTrack} call={call} edit={edit} say={say} />}
+        {lib && <Cleanup key={current?.dir} active={screen === 'cleanup'} lib={lib} list={cleanupList} onList={setCleanupList} leftovers={leftovers} view={settings.view}
+          open={song?.id ?? null} playing={player.playing ? song?.id ?? null : null}
+          onFile={(ids, to) => void fileSongs(ids, to)} onPlay={play} onPlayOrPause={playOrPauseTrack} call={call} edit={edit} say={say} />}
       </main>
       <Player player={player} track={song} skip={settings.skip} onPlay={firstSelected ? () => play(firstSelected) : null} />
       <footer id="status">
@@ -282,10 +293,10 @@ export function App() {
             {selection.keys.size > 0 && <span>{`${selection.keys.size.toLocaleString()} selected`}</span>}
           </>
         )}
-        {screen === 'inbox' && (
+        {songList && (
           <>
-            <span>{plural(inbox.rows.length, 'song')}</span>
-            {inbox.selected.length > 0 && <span>{`${inbox.selected.length.toLocaleString()} selected`}</span>}
+            <span>{plural(songList.rows.length, 'song')}</span>
+            {songList.selected.length > 0 && <span>{`${songList.selected.length.toLocaleString()} selected`}</span>}
           </>
         )}
         <span className="grow" />

@@ -23,6 +23,8 @@ export function openDb(file: string, { readonly = false } = {}): Database {
 /** Files that move when the pending changes are applied: where they will be (folded) -> where they are until then. */
 const moves = new WeakMap<Database, Map<string, string>>();
 export const movesOf = (db: Database): ReadonlyMap<string, string> => moves.get(db) ?? new Map();
+/** The files that will be somewhere else by then (folded). */
+export const movingFrom = (db: Database): ReadonlySet<string> => new Set([...movesOf(db).values()].map(fold));
 export function noteMove(db: Database, from: string, to: string) {
   if (!moves.has(db)) moves.set(db, new Map());
   moves.get(db)!.set(fold(to), from);

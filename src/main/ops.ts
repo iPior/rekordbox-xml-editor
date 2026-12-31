@@ -657,10 +657,10 @@ const builders: { [T in EditType]: (db: Database, input: EditInputs[T]) => [args
     const [only] = songs;
     return [args, `${newPlaylist ? 'Make a new folder and move' : 'Move'} ${songs.length === 1 ? `"${only!.tags.title}"` : plural(songs.length, 'song')} to ${folder}`];
   },
-  removeSongs(_db, { songs }) {
+  removeSongs(_db, { songs, where }) {
     if (!Array.isArray(songs) || !songs.length) fail('Nothing is selected.');
     return [{ files: songs.map(({ from, to }) => ({ from, to, size: fs.statSync(from).size })) },
-      `Remove ${songs.length === 1 ? `"${path.posix.basename(songs[0]!.from)}"` : plural(songs.length, 'song')} from the inbox`];
+      `Remove ${songs.length === 1 ? `"${path.posix.basename(songs[0]!.from)}"` : plural(songs.length, 'song')} from ${where}`];
   },
 };
 

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { inboxFile } from '../shared/library.ts';
+import { fileOfId } from '../shared/library.ts';
 
 export function songUrl(id: string) {
-  const file = inboxFile(id);
-  return file ? `song://inbox/${encodeURIComponent(file)}` : `song://track/${encodeURIComponent(id)}`;
+  const file = fileOfId(id);
+  return file ? `song://file/${encodeURIComponent(file)}` : `song://track/${encodeURIComponent(id)}`;
 }
 
 const PROBLEMS: Record<number, string> = {

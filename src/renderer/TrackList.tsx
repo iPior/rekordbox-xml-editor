@@ -44,6 +44,7 @@ interface Props {
   rows: Row[];
   view: ListView;
   columns: ListColumn[]; // for Compact and List
+  widths?: Partial<Record<ListColumn, string>>; // where they differ from the usual ones
   list: RefObject<HTMLDivElement | null>;
   sort: Sort;
   onSort: (sort: Sort) => void;
@@ -132,7 +133,7 @@ export function TrackList(props: Props) {
   });
 
   return (
-    <div className={classes('songs', view)} style={{ '--cols': columns.map((c) => LOOKS[c].width).join(' ') } as CSSProperties}>
+    <div className={classes('songs', view)} style={{ '--cols': columns.map((c) => props.widths?.[c as ListColumn] ?? LOOKS[c].width).join(' ') } as CSSProperties}>
       {inTable && (
         <div className="head row">
           {columns.map((key) => {

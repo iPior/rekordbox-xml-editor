@@ -74,6 +74,7 @@ const actions: { [A in ActionName]: (...input: Parameters<Actions[A]>) => Return
   refresh: () => (store ? store.refresh() : ensureOpen()),
   edit: ({ type, input }) => opened().edit(type, input),
   missing: () => opened().missing(),
+  leftovers: () => opened().leftovers(),
   duplicates: () => opened().duplicates(),
   markNotDuplicates: ({ ids, on }) => opened().markNotDuplicates(ids, on),
   compareFolders: () => opened().compareFolders(),
@@ -94,7 +95,7 @@ const actions: { [A in ActionName]: (...input: Parameters<Actions[A]>) => Return
     if (!pick.canceled && pick.filePaths[0]) from.setInbox(pick.filePaths[0]);
   },
   fileSongs: ({ files, to }) => opened().fileSongs(files, to),
-  removeFromInbox: ({ files }) => opened().removeFromInbox(files),
+  removeSongs: ({ files }) => opened().removeSongs(files),
   undo: () => opened().undo(),
   discard: () => opened().discard(),
   apply: () => opened().apply(),
@@ -150,11 +151,11 @@ void app.whenReady().then(() => {
     const cover = current && await readCover(current, url);
     return cover ? new Response(cover.data, { headers: { 'content-type': cover.type, 'cache-control': 'max-age=86400' } }) : new Response(null, { status: 404 });
   });
-  // "song://track/12" is the file of track 12. Only files of tracks in the library and in the inbox can be asked for.
+  // "song://track/12" is the file of track 12. Besides those, only files in the inbox and the music folder can be asked for.
   protocol.handle('song', (request) => {
     const { host, pathname } = new URL(request.url);
     const id = decodeURIComponent(pathname.slice(1));
-    return serveSong((host === 'inbox' ? store?.inboxSong(id) : store?.fileOf(id)) ?? null, request);
+    return serveSong((host === 'file' ? store?.looseSong(id) : store?.fileOf(id)) ?? null, request);
   });
   const created = new BrowserWindow({
     width: 1400,

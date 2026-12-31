@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Place, SyncFolder, SyncReport, SyncSong } from '../shared/library.ts';
-import { driveMap, type Database } from './db.ts';
+import { driveMap, movingFrom, type Database } from './db.ts';
 import { replacedTracks } from './duplicates.ts';
 import { fold, rootOf } from './files.ts';
 import { readDir, SKIP } from './missing.ts';
@@ -44,8 +44,8 @@ function guessRoot(files: string[]): string | null {
   return root.length > (rootOf(root) ?? '').length ? root.slice(0, -1) : null; // never a whole drive
 }
 
-/** Every folder with music in it, and how many files can't be added. Null when the folder isn't there. */
-export function findMusic(root: string, { inbox, empty = false }: { inbox?: string; empty?: boolean } = {}) {
+/** Every folder with music in it, and how many files can't be added. Null when the folder isn't there. `moving`: files that count as gone. */
+export function findMusic(root: string, { inbox, moving, empty = false }: { inbox?: string; moving?: ReadonlySet<string>; empty?: boolean } = {}) {
   if (!fs.existsSync(root)) return null;
   const folders = new Map<string, string[]>(); // folder inside the root, '' for the root itself -> names
   let unsupported = 0;
@@ -55,7 +55,7 @@ export function findMusic(root: string, { inbox, empty = false }: { inbox?: stri
     for (const e of readDir(inside ? `${root}/${inside}` : root)) {
       if (e.isDirectory()) {
         if (!SKIP.test(e.name)) walk(inside ? `${inside}/${e.name}` : e.name);
-      } else if (!e.name.startsWith('._')) {
+      } else if (!e.name.startsWith('._') && !moving?.has(fold([root, inside, e.name].filter(Boolean).join('/')))) {
         if (FILE_TYPES[path.extname(e.name).toLowerCase()]) names.push(e.name);
         else if (/\.(m4a|aac|ogg|wma|alac)$/i.test(e.name)) unsupported++;
       }
@@ -79,7 +79,8 @@ export function musicRoot(db: Database, choices: SyncChoices): string | null {
   return guessRoot(db.prepare<[], string>('select FolderPath from djmdContent where rb_local_deleted = 0').pluck().all().filter(rootOf).map(toDisk));
 }
 
-function tracksOf(db: Database) {
+/** Every track that has a file, with where that is on disk. */
+export function tracksOf(db: Database) {
   const { toDisk } = driveMap(db);
   return db.prepare<[], TrackRow>(`
     select ID id, FolderPath path, FileSize size from djmdContent where rb_local_deleted = 0 order by created_at desc`).all()
@@ -131,7 +132,7 @@ function linkFolders(db: Database, root: string, choices: SyncChoices, folders: 
 
 /** The folders that songs can be filed into: the ones that go with a playlist for sure. */
 export function findPlaces(db: Database, root: string, choices: SyncChoices): { places: Place[]; parents: { dir: string; home: string }[] } | null {
-  const folders = findMusic(root, { ...choices, empty: true })?.folders;
+  const folders = findMusic(root, { ...choices, moving: movingFrom(db), empty: true })?.folders;
   if (!folders) return null;
   for (const dir of Object.keys(choices.links ?? {})) if (!folders.has(dir)) folders.set(dir, []); // made when the changes are applied
   const { links, home } = linkFolders(db, root, choices, folders, new Map(tracksOf(db).map((t) => [key(t.file), t])));
@@ -149,7 +150,7 @@ export function findPlaces(db: Database, root: string, choices: SyncChoices): { 
 export function findSync(db: Database, choices: SyncChoices): SyncReport {
   const tracks = tracksOf(db);
   const root = musicRoot(db, choices);
-  const music = root ? findMusic(root, choices) : null;
+  const music = root ? findMusic(root, { ...choices, moving: movingFrom(db) }) : null;
   if (!root || !music) return { root, connected: false, folders: [], unsupported: 0, leaving: [] };
 
   const replaced = new Set(replacedTracks(db).map((t) => t.id));
