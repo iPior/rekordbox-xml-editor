@@ -10,6 +10,7 @@
     "start": "electron-vite preview",
     "dev": "electron-vite dev --watch",
     "build": "electron-vite build",
+    "package": "electron-vite build && bun scripts/package.ts",
     "typecheck": "tsc && tsc -p src/renderer",
     "test": "bun test/run.ts",
     "compare-libraries": "bun scripts/run.ts compare-libraries.ts",

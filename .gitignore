@@ -1,5 +1,6 @@
 node_modules/
 out/
+release/
 *.log
 
 # Personal rekordbox library exports

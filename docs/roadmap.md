@@ -92,7 +92,7 @@ BPM and key are blank in the inbox unless the file has them, because rekordbox h
 | 6 | Leftover files | Done | Try it on a few real files |
 | 7 | Inbox for downloads | Done, except renaming and merging subgenres | Done |
 | 8 | Audio player | Done | Done |
-| 9 | Windows installer | Setup only | Build and try it |
+| 9 | Windows installer | Setup only | A zip with an exe works (`bun run package`), an installer is still to do |
 
 The numbers are for reference. The audio player (8), the inbox (7) and leftover files (6) came after 3.
 The order after that is still open.

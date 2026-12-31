@@ -54,3 +54,10 @@ For development:
     bun run dev         reloads while you change the code (opens your real library, like bun start)
     bun run test        not "bun test": the tests need Electron
     bun run typecheck
+
+To use it on a Windows computer without Bun:
+
+    bun run package     makes "release/Rekordbox Manager" with an exe in it, and a zip of that folder
+
+Unzip it anywhere on the other computer and start `Rekordbox Manager.exe`. Keep the files next to it. It isn't signed,
+so Windows may warn about it the first time.
