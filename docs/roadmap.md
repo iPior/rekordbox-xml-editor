@@ -2,7 +2,32 @@
 
 Status: started 2026-12-30. 1 is answered: folder sync can add new files itself. 2, 3 and moving tracks between
 playlists are built, but not yet checked in rekordbox. 6 is built, but not
-yet tried on real files. 7 and 8 are done.
+yet tried on real files. 7 and 8 are done. 10 is the new plan for how music is organized, and comes next. It changes how
+3, 6 and 7 work, and those sections still describe what is built now.
+
+## Start here
+
+Written on 2026-12-31, to carry on from on the Windows computer. No code for 10 has been written yet.
+
+**Next: sort the subgenres into genres.** This is for me to decide, and everything in 10 depends on it.
+
+1. List the subgenres there are now: the music folders on F and the playlists they are linked to under Sync. There were 44.
+   Only read them, and don't move or rename anything yet.
+2. Suggest a genre for each one (House, Drum and Bass, Polish, Throwback Top 40, and so on), and which ones to merge. Two
+   that can't be told apart in a few seconds of listening should be one. 15 to 20 in total is a rough aim, not a rule.
+3. Go through it together, and write the final list in 10.
+
+**Then answer these two.** The suggestions are not decided yet:
+
+- Does a song that moves to another genre leave the old genre's subgenres? Suggested: yes, but it stays in sets.
+- Where does the Unsorted list go? Suggested: under each genre in the tree, with its count.
+
+**Then build 10.** Until then, don't move the subgenre folders by hand. The app will do that, so rekordbox keeps track of
+the files.
+
+Why it is organized like this: songs used to be sorted into subgenre folders while downloading. With one folder per
+genre, a song that is only put in House could be forgotten. So the inbox still asks for the subgenre, and the Unsorted
+list shows what was missed. Spotify should follow the same genres later, but this app comes first.
 
 ## The rule
 
@@ -18,21 +43,25 @@ To keep it usable for others without extra work:
 
 ## Goal
 
-One file per song, sorted once. Sort downloads into folders on the F drive, and rekordbox follows. Sets are built
-from the same songs, without downloading them again.
+One file per song. Downloads go into one folder per genre on the F drive, and rekordbox follows. Subgenres and sets are
+playlists that point at the same songs, so a song can be in several without being downloaded again.
 
-    Music/   mirrors the folders on F, one subgenre per song
-    Sets/    built by hand, pointing at the same songs
+    Music/House/All House    every song in F's House folder, each one once
+    Music/House/Tech House   a subgenre: some of those songs, which can be in other subgenres too
+    Sets/                    built by hand, from any genre
 
 ## Decisions
 
 - The app is open source, and features are picked by what I need. A Windows installer matters more than Mac support.
-- Every file on F is in exactly one subgenre folder. Tags are optional, for songs that fit more than one.
+- Folders on F are genres (House, Drum and Bass, Polish), not subgenres. Every file is in exactly one, so a song has one
+  genre. This replaces one folder per subgenre, decided on 2026-12-31. See 10.
+- Subgenres are only playlists. A song can be in several, and in several sets.
+- Tags are optional, for things that aren't a genre, such as the mood.
 - Different versions of a song (Original, Extended) are not duplicates. They are shown separately, to decide by hand.
 - The app never deletes music files. It moves the files of removed duplicates and unwanted downloads to a
   `_Removed` folder next to the music folder, to be emptied by hand, and other songs from the inbox
   and leftover files to the folder they are filed in.
-- A song's subgenre is the folder it is in. Filing a song does not change its genre in rekordbox.
+- Filing a song does not change the genre field it has in rekordbox.
 - Everything waits in the list of changes until it is applied, including moving files on F. Undo works the same
   everywhere. Songs stay in the inbox folder until then.
 - Sorting and editing work while rekordbox is open. It only has to be closed to apply.
@@ -92,10 +121,11 @@ BPM and key are blank in the inbox unless the file has them, because rekordbox h
 | 6 | Leftover files | Done | Try it on a few real files |
 | 7 | Inbox for downloads | Done, except renaming and merging subgenres | Done |
 | 8 | Audio player | Done | Done |
+| 10 | Genre folders, and a list of unsorted songs | Yes | Try it on a few songs before moving everything |
 | 9 | Windows installer | Setup only | A zip with an exe works (`bun run package`), an installer is still to do |
 
 The numbers are for reference. The audio player (8), the inbox (7) and leftover files (6) came after 3.
-The order after that is still open.
+10 is next, before the set builder (4), because sets are built from the genre playlists. The order after that is still open.
 
 A made-up demo library would let the window be worked on without rekordbox. Useful before 2.
 
@@ -182,7 +212,8 @@ Which playlist goes with a folder:
 Built, under its own Sync tab. The tab is not confirmed yet. Only MP3, FLAC, WAV and AIFF can be added, because there
 were no M4A files to check against.
 
-First real sync on 2026-12-30: 16 new songs, all analyzed by rekordbox. Still to check: a moved file keeps its cues.
+First real sync on 2026-12-30: 16 new songs, all analyzed by rekordbox. A moved file keeps its cues, also tried in
+rekordbox.
 
 ## 4. Set builder
 
@@ -258,6 +289,56 @@ Not built yet: renaming a subgenre or merging it into another, which moves its f
 - A song that ends doesn't start the next one. The inbox needs that when a song is filed.
 
 Built, and tried on Windows. The inbox and set builder will use the same bar.
+
+## 10. Genre folders
+
+    F:\Music Library\House\track.flac   ->   House > All House, House > Tech House, House > Groovy
+
+One folder per genre, with every song in it once. Each genre has a main playlist, such as `All House`, that always has
+the same songs as the folder. The subgenre playlists are next to it.
+
+**Sync**
+
+- A genre folder goes with its main playlist, the way a subgenre folder goes with its playlist now.
+- Sync never takes a song out of a subgenre or a set.
+- Only files directly in the genre folder count. Folders inside it, such as `House\Spotify`, are left alone, and their
+  files stay in Leftover files until they are filed.
+
+**Inbox and Leftover files**
+
+- Songs are still sorted by subgenre, with the same number keys. The file goes to the genre's folder, and the song to the
+  main playlist and the subgenre.
+- More than one subgenre can be picked for a song.
+- A song can also be filed under just the genre, to sort later.
+- A new subgenre only makes a playlist. A new genre makes a folder and its main playlist.
+
+**Unsorted**
+
+- For each genre, the songs that are in its main playlist but in no subgenre or set, with a count. So a song that was put
+  straight into the genre folder is not forgotten.
+- The main playlist doesn't count as sorted, and neither does a waiting list like `New`.
+- They are played and sorted like in the inbox, with the same keys.
+
+**Moving what is there now**
+
+1. Clean up duplicates first, because copies of a song can be in different subgenre folders.
+2. Move the files of each subgenre folder up to the genre folder, and update their location in rekordbox. The subgenre
+   playlists, sets and cues stay as they are.
+3. Make the main playlist from the songs in the folder.
+
+- It is one change per genre, to review first like any other.
+- Songs with the same file name are listed, to decide by hand. They may be the same song.
+- Folders that are empty afterwards are listed, not deleted.
+- Restoring a backup has to put these files back too. Now it only does that for files in `_Removed`.
+- Try it on a few songs with cues first, then on one small genre.
+
+**Still open**
+
+- Which of the 44 subgenres belong to which genre, and which ones to merge.
+- When a song moves to another genre, whether it also leaves the old genre's subgenres.
+- Where the Unsorted list goes: in Cleanup, in the Inbox tab, or under each genre in the tree.
+
+Spotify comes later, and is planned separately. The same genres and subgenres should work there.
 
 ## Later
 
